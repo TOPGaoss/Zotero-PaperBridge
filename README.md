@@ -10,7 +10,8 @@
 4. 在 Zotero 的「工具 → 插件」中点击齿轮，选择 Install Plugin From File，打开 PaperBridge-local.xpi。
 5. 右键单篇文献或已下载的 PDF 附件。多附件时建议直接右键目标 PDF。
 6. 效果如下
-![Uploading image.png…]()
+<img width="1920" height="911" alt="image" src="https://github.com/user-attachments/assets/9647a9e5-a119-46a6-a25a-15f18ad1c444" />
+
 
 
 ## 本地数据与限制
