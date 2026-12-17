@@ -1,0 +1,5 @@
+*.xpi
+*.pdf
+*.html
+__pycache__/
+.env*

@@ -1,0 +1,15 @@
+{
+  "manifest_version": 2,
+  "name": "论文翻译器 V2.0 联动",
+  "version": "1.2.1",
+  "applications": {
+    "zotero": {
+      "id": "paperbridge@gao.local",
+      "strict_min_version": "10.0",
+      "strict_max_version": "10.*",
+      "update_url": "https://paperbridge.invalid/updates.json"
+    }
+  },
+  "description": "从文献列表打开本地 PDF",
+  "author": "PaperBridge"
+}
