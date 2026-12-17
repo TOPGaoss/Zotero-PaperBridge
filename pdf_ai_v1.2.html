@@ -1,0 +1,2098 @@
+<!DOCTYPE html>
+<html lang="zh-CN">
+<head>
+  <meta charset="UTF-8" />
+  <meta name="viewport" content="width=device-width, initial-scale=1.0" />
+  <title>DocTranslate AI - PDF 左右双语对照阅读与智能翻译工作台</title>
+  <!-- Tailwind CSS -->
+  <script src="https://cdn.tailwindcss.com"></script>
+  <!-- Lucide Icons -->
+  <script src="https://unpkg.com/lucide@latest"></script>
+  <!-- PDF.js (v3.11.174 stable UMD build with worker) -->
+  <script src="https://cdnjs.cloudflare.com/ajax/libs/pdf.js/3.11.174/pdf.min.js"></script>
+  <link rel="stylesheet" href="https://cdnjs.cloudflare.com/ajax/libs/pdf.js/3.11.174/pdf_viewer.min.css" />
+  <style>
+    @import url('https://fonts.googleapis.com/css2?family=Inter:wght@400;500;600;700&family=Noto+Sans+SC:wght@400;500;600;700&family=Noto+Serif+SC:wght@400;600;700&display=swap');
+
+    * {
+      box-sizing: border-box;
+    }
+
+    body {
+      font-family: 'Inter', 'Noto Sans SC', -apple-system, BlinkMacSystemFont, sans-serif;
+      background-color: #eef2f6;
+      color: #1e293b;
+      overflow: hidden;
+      user-select: none;
+    }
+
+    /* Custom Scrollbars */
+    ::-webkit-scrollbar {
+      width: 7px;
+      height: 7px;
+    }
+    ::-webkit-scrollbar-track {
+      background: transparent;
+    }
+    ::-webkit-scrollbar-thumb {
+      background: #cbd5e1;
+      border-radius: 9999px;
+    }
+    ::-webkit-scrollbar-thumb:hover {
+      background: #94a3b8;
+    }
+
+    /* Paper Sheet Styling (A4 Proportions) */
+    .paper-sheet {
+      background: #ffffff;
+      box-shadow: 0 4px 20px -2px rgba(15, 23, 42, 0.08), 0 1px 4px -1px rgba(15, 23, 42, 0.04);
+      border: 1px solid #e2e8f0;
+      border-radius: 3px;
+      transition: box-shadow 0.2s ease;
+      position: relative;
+      margin: 0 auto 24px auto;
+    }
+
+    /* Selectable text inside reader panes */
+    .selectable-pane {
+      user-select: text;
+    }
+
+    /* PDF.js Text Layer overrides for crisp selection */
+    .textLayer {
+      opacity: 0.28;
+      line-height: 1.0;
+    }
+    .textLayer ::selection {
+      background: rgba(37, 99, 235, 0.35);
+    }
+
+    /* Academic Translation Typography */
+    .translated-doc {
+      font-family: 'Noto Serif SC', 'Noto Sans SC', Georgia, serif;
+      color: #1e293b;
+      line-height: 1.72;
+      text-align: justify;
+    }
+    .translated-doc h1, .translated-doc h2, .translated-doc h3 {
+      font-family: 'Noto Sans SC', sans-serif;
+      color: #0f172a;
+    }
+
+    /* Interactive Translated Paragraph Block */
+    .para-wrapper {
+      position: relative;
+      padding: 4px 8px;
+      margin: 0 -8px 10px -8px;
+      border-radius: 6px;
+      transition: background-color 0.15s ease, box-shadow 0.15s ease;
+    }
+    .para-wrapper:hover {
+      background-color: #f0f7ff;
+    }
+    .para-wrapper:hover .para-actions {
+      opacity: 1;
+      pointer-events: auto;
+    }
+    .para-actions {
+      position: absolute;
+      right: 6px;
+      top: -12px;
+      opacity: 0;
+      pointer-events: none;
+      transition: opacity 0.15s ease;
+      z-index: 15;
+    }
+    .translated-para:focus {
+      outline: 2px solid #3b82f6;
+      background-color: #ffffff;
+      border-radius: 4px;
+      padding: 2px 4px;
+    }
+
+    /* Two-column academic layout simulation for demo mode */
+    .academic-two-col {
+      column-count: 2;
+      column-gap: 22px;
+    }
+    @media (max-width: 1100px) {
+      .academic-two-col {
+        column-count: 1;
+      }
+    }
+
+    /* Drag & Drop Overlay */
+    #drop-overlay {
+      backdrop-filter: blur(4px);
+    }
+
+    /* Print / PDF Export Styles */
+    @media print {
+      body {
+        overflow: visible !important;
+        background: #fff !important;
+      }
+      #top-header, #sub-toolbar, #left-sidebar, #left-pane, #divider-handle, #selection-popover, #toast-container, #settings-modal, #drop-overlay, .para-actions {
+        display: none !important;
+      }
+      #main-workspace {
+        display: block !important;
+        height: auto !important;
+        overflow: visible !important;
+      }
+      #right-pane {
+        width: 100% !important;
+        height: auto !important;
+        overflow: visible !important;
+        padding: 0 !important;
+        background: #fff !important;
+      }
+      .paper-sheet {
+        box-shadow: none !important;
+        border: none !important;
+        page-break-after: always;
+        margin: 0 !important;
+        width: 100% !important;
+      }
+    }
+  </style>
+</head>
+<body class="h-screen w-screen flex flex-col">
+
+  <!-- Full-Window Drag & Drop Overlay -->
+  <div id="drop-overlay" class="hidden fixed inset-0 z-50 bg-blue-900/30 flex items-center justify-center p-6 pointer-events-none">
+    <div class="bg-white border-2 border-dashed border-blue-500 rounded-2xl px-10 py-8 shadow-2xl text-center max-w-md">
+      <div class="w-14 h-14 rounded-full bg-blue-50 text-blue-600 flex items-center justify-center mx-auto mb-3">
+        <i data-lucide="file-up" class="w-7 h-7"></i>
+      </div>
+      <h3 class="text-base font-bold text-slate-800 mb-1">松开鼠标以打开 PDF 文档</h3>
+      <p class="text-xs text-slate-500">支持双栏学术论文、技术手册与研究报告，自动解析阅读顺序并实时对照翻译</p>
+    </div>
+  </div>
+
+  <!-- Top Tab & File Header (WPS-Inspired) -->
+  <header id="top-header" class="h-11 bg-[#f8fafc] border-b border-slate-200 px-3 flex items-center justify-between shrink-0 z-30">
+    <div class="flex items-center gap-2.5 min-w-0">
+      <!-- Brand Logo -->
+      <div class="flex items-center gap-2 font-bold text-sm shrink-0">
+        <div class="w-7 h-7 rounded-lg bg-gradient-to-br from-blue-600 to-indigo-600 text-white flex items-center justify-center shadow-sm">
+          <i data-lucide="languages" class="w-4 h-4"></i>
+        </div>
+        <span class="tracking-tight text-slate-800 hidden sm:inline">DocTranslate <span class="text-blue-600">AI</span></span>
+      </div>
+
+      <div class="h-4 w-[1px] bg-slate-300 mx-0.5"></div>
+
+      <!-- Active Document Tab -->
+      <div class="flex items-center gap-1.5 bg-white border border-slate-200/90 shadow-2xs rounded-t-md px-3 py-1.5 text-xs font-medium text-slate-700 max-w-[220px] sm:max-w-[340px]">
+        <span class="px-1.5 py-0.5 rounded bg-red-50 text-red-600 font-bold text-[10px] shrink-0">PDF</span>
+        <span id="doc-title-display" class="truncate" title="RoboFish-VLA_An_Underwater_Vision-Language-Action_Model_for_Robotic_Fish_Intelligent_Swimming.pdf">RoboFish-VLA_An_Underwater_Vision-Language-Action_Model_for_Robotic_Fish_Intelligent_Swimming.pdf</span>
+        <span id="demo-badge" class="ml-1 px-1.5 py-0.5 rounded-full bg-blue-50 text-blue-600 text-[10px] font-semibold shrink-0">内置示例</span>
+      </div>
+
+      <!-- Open Local PDF Button -->
+      <label for="pdf-upload-input" class="cursor-pointer flex items-center gap-1.5 px-2.5 py-1.5 rounded-md text-xs font-medium text-slate-700 hover:text-blue-600 bg-white hover:bg-blue-50/70 border border-slate-200 hover:border-blue-300 shadow-2xs transition shrink-0">
+        <i data-lucide="folder-open" class="w-3.5 h-3.5 text-blue-600"></i>
+        <span>打开本地 PDF</span>
+      </label>
+      <input id="pdf-upload-input" type="file" accept="application/pdf,.pdf" class="hidden" />
+
+      <!-- Reset to Demo Button -->
+      <button id="btn-load-demo" onclick="loadDemoDocument()" class="hidden items-center gap-1 px-2.5 py-1.5 rounded-md text-xs font-medium text-slate-600 hover:text-slate-900 hover:bg-slate-200/60 transition shrink-0" title="恢复内置 RoboFish-VLA 示例论文">
+        <i data-lucide="rotate-ccw" class="w-3.5 h-3.5"></i>
+        <span class="hidden md:inline">恢复示例论文</span>
+      </button>
+    </div>
+
+    <!-- Right Quick Status & Engine Badge -->
+    <div class="flex items-center gap-2 shrink-0">
+      <button onclick="openSettingsModal()" id="active-engine-badge" class="hidden md:flex items-center gap-1.5 px-2.5 py-1 rounded-full bg-slate-100 hover:bg-slate-200/80 border border-slate-200 text-slate-600 text-[11px] font-medium transition" title="点击切换翻译引擎或配置大模型 API">
+        <i data-lucide="cpu" class="w-3 h-3 text-blue-600"></i>
+        <span id="active-engine-label">内置免配置多引擎 (自动容灾)</span>
+      </button>
+
+      <div id="translation-status-pill" class="hidden sm:flex items-center gap-1.5 px-2.5 py-1 rounded-full bg-emerald-50 border border-emerald-200 text-emerald-700 text-[11px] font-medium">
+        <span class="w-1.5 h-1.5 rounded-full bg-emerald-500"></span>
+        <span id="translation-status-text">全文对照就绪 (7/7 页)</span>
+      </div>
+    </div>
+  </header>
+
+  <!-- Sub-Toolbar (WPS PDF Translator Ribbon) -->
+  <div id="sub-toolbar" class="min-h-[46px] bg-white border-b border-slate-200 px-3 py-1.5 flex flex-wrap items-center justify-between gap-2 shrink-0 z-20 shadow-[0_1px_2px_rgba(0,0,0,0.02)]">
+    
+    <!-- Left Group: Sidebar Toggle + Language & Translation Controls -->
+    <div class="flex items-center gap-2 flex-wrap">
+      <button id="btn-toggle-sidebar" onclick="toggleSidebar()" class="p-1.5 rounded-md text-slate-600 hover:bg-slate-100 hover:text-slate-900 transition" title="展开/收起页面导航栏">
+        <i data-lucide="panel-left" class="w-4 h-4"></i>
+      </button>
+
+      <div class="h-4 w-[1px] bg-slate-200"></div>
+
+      <!-- Language Selector Pill -->
+      <div class="flex items-center gap-1.5 bg-slate-50 border border-slate-200 rounded-md px-2 py-1 text-xs">
+        <select id="source-lang" class="bg-transparent font-medium text-slate-700 focus:outline-none cursor-pointer">
+          <option value="auto" selected>自动检测语言</option>
+          <option value="en">英语 (English)</option>
+          <option value="ja">日语 (Japanese)</option>
+          <option value="de">德语 (German)</option>
+          <option value="fr">法语 (French)</option>
+          <option value="zh-CN">简体中文</option>
+        </select>
+        <i data-lucide="arrow-right" class="w-3.5 h-3.5 text-slate-400 mx-0.5"></i>
+        <select id="target-lang" class="bg-transparent font-medium text-blue-600 focus:outline-none cursor-pointer">
+          <option value="zh-CN" selected>简体中文</option>
+          <option value="en">English (英语)</option>
+          <option value="zh-TW">繁體中文</option>
+          <option value="ja">日本語</option>
+        </select>
+      </div>
+
+      <!-- Translate Current Page -->
+      <button id="btn-translate-page" onclick="translateCurrentPage()" class="flex items-center gap-1.5 px-3 py-1.5 rounded-md bg-blue-600 hover:bg-blue-700 text-white text-xs font-medium shadow-2xs transition">
+        <i data-lucide="sparkles" class="w-3.5 h-3.5"></i>
+        <span>翻译当前页</span>
+      </button>
+
+      <!-- Translate All Pages -->
+      <button id="btn-translate-all" onclick="handleTranslateAllClick()" class="flex items-center gap-1.5 px-3 py-1.5 rounded-md bg-blue-50 hover:bg-blue-100 text-blue-700 border border-blue-200 text-xs font-medium transition">
+        <i data-lucide="zap" class="w-3.5 h-3.5 text-blue-600"></i>
+        <span id="btn-translate-all-text">全文翻译</span>
+      </button>
+    </div>
+
+    <!-- Center Group: View Mode & Sync Scroll -->
+    <div class="flex items-center gap-2">
+      <div class="inline-flex rounded-md bg-slate-100 p-0.5 border border-slate-200/80 text-xs">
+        <button id="view-split" onclick="setViewMode('split')" class="flex items-center gap-1 px-2.5 py-1 rounded bg-white text-blue-600 font-semibold shadow-2xs transition">
+          <i data-lucide="columns-2" class="w-3.5 h-3.5"></i>
+          <span>左右对照</span>
+        </button>
+        <button id="view-original" onclick="setViewMode('original')" class="flex items-center gap-1 px-2.5 py-1 rounded text-slate-600 hover:text-slate-900 font-medium transition">
+          <span>仅看原文</span>
+        </button>
+        <button id="view-translated" onclick="setViewMode('translated')" class="flex items-center gap-1 px-2.5 py-1 rounded text-slate-600 hover:text-slate-900 font-medium transition">
+          <span>仅看译文</span>
+        </button>
+      </div>
+
+      <!-- Sync Scroll Toggle -->
+      <button id="btn-sync-scroll" onclick="toggleSyncScroll()" class="flex items-center gap-1.5 px-2.5 py-1.5 rounded-md bg-blue-50/80 text-blue-700 border border-blue-200 text-xs font-medium transition" title="开启/关闭左右面板同步滚动">
+        <i data-lucide="link" class="w-3.5 h-3.5"></i>
+        <span class="hidden lg:inline">同步滚动</span>
+      </button>
+    </div>
+
+    <!-- Right Group: Page Navigation, Zoom, Engine Settings & Export -->
+    <div class="flex items-center gap-2">
+      <!-- Page Nav -->
+      <div class="flex items-center gap-1 bg-slate-50 border border-slate-200 rounded-md px-1.5 py-1 text-xs">
+        <button onclick="prevPage()" class="p-0.5 rounded hover:bg-slate-200 text-slate-600" title="上一页">
+          <i data-lucide="chevron-up" class="w-3.5 h-3.5"></i>
+        </button>
+        <input id="page-input" type="number" min="1" value="1" onchange="jumpToPage(this.value)" class="w-9 text-center bg-white border border-slate-200 rounded py-0.5 font-medium text-slate-700 focus:outline-none focus:border-blue-500" />
+        <span class="text-slate-400">/</span>
+        <span id="total-pages-display" class="text-slate-600 font-medium pr-1">7</span>
+        <button onclick="nextPage()" class="p-0.5 rounded hover:bg-slate-200 text-slate-600" title="下一页">
+          <i data-lucide="chevron-down" class="w-3.5 h-3.5"></i>
+        </button>
+      </div>
+
+      <!-- Zoom Controls -->
+      <div class="hidden sm:flex items-center gap-1 bg-slate-50 border border-slate-200 rounded-md px-1.5 py-1 text-xs">
+        <button onclick="changeZoom(-0.1)" class="p-0.5 rounded hover:bg-slate-200 text-slate-600" title="缩小">
+          <i data-lucide="zoom-out" class="w-3.5 h-3.5"></i>
+        </button>
+        <span id="zoom-display" class="w-11 text-center font-medium text-slate-700">100%</span>
+        <button onclick="changeZoom(0.1)" class="p-0.5 rounded hover:bg-slate-200 text-slate-600" title="放大">
+          <i data-lucide="zoom-in" class="w-3.5 h-3.5"></i>
+        </button>
+        <button onclick="fitToWidth()" class="px-1.5 py-0.5 rounded hover:bg-slate-200 text-slate-600 font-medium border-l border-slate-200 ml-0.5" title="适应窗口宽度">
+          适应宽度
+        </button>
+      </div>
+
+      <!-- Engine Settings Button -->
+      <button onclick="openSettingsModal()" class="flex items-center gap-1 px-2.5 py-1.5 rounded-md bg-slate-50 hover:bg-slate-100 text-slate-700 border border-slate-200 text-xs font-medium transition" title="配置翻译引擎或自定义大模型 API">
+        <i data-lucide="settings" class="w-3.5 h-3.5 text-slate-600"></i>
+        <span class="hidden xl:inline">引擎设置</span>
+      </button>
+
+      <!-- Export Dropdown -->
+      <div class="relative">
+        <button id="btn-export-menu" onclick="toggleExportMenu()" class="flex items-center gap-1.5 px-3 py-1.5 rounded-md bg-blue-600 hover:bg-blue-700 text-white text-xs font-medium shadow-2xs transition">
+          <i data-lucide="download" class="w-3.5 h-3.5"></i>
+          <span>导出 / 保存</span>
+          <i data-lucide="chevron-down" class="w-3 h-3 opacity-80"></i>
+        </button>
+        <div id="export-dropdown" class="hidden absolute right-0 mt-1.5 w-52 bg-white rounded-lg shadow-xl border border-slate-200 py-1.5 z-50 text-xs">
+          <button onclick="exportMarkdown()" class="w-full px-3.5 py-2 text-left text-slate-700 hover:bg-blue-50 hover:text-blue-600 flex items-center gap-2">
+            <i data-lucide="file-text" class="w-3.5 h-3.5"></i>
+            <span>导出双语对照 Markdown</span>
+          </button>
+          <button onclick="exportHTML()" class="w-full px-3.5 py-2 text-left text-slate-700 hover:bg-blue-50 hover:text-blue-600 flex items-center gap-2">
+            <i data-lucide="file-code" class="w-3.5 h-3.5"></i>
+            <span>导出独立 HTML 译文</span>
+          </button>
+          <div class="my-1 border-t border-slate-100"></div>
+          <button onclick="window.print()" class="w-full px-3.5 py-2 text-left text-slate-700 hover:bg-blue-50 hover:text-blue-600 flex items-center gap-2">
+            <i data-lucide="printer" class="w-3.5 h-3.5"></i>
+            <span>打印 / 另存为 PDF</span>
+          </button>
+        </div>
+      </div>
+    </div>
+  </div>
+
+  <!-- Main Workspace -->
+  <div id="main-workspace" class="flex-1 flex min-h-0 overflow-hidden relative">
+    
+    <!-- Left Collapsible Sidebar (Page Thumbnails & Outline) -->
+    <aside id="left-sidebar" class="w-48 bg-[#f8fafc] border-r border-slate-200 flex flex-col shrink-0 transition-all duration-200">
+      <div class="px-3 py-2 border-b border-slate-200/80 flex items-center justify-between text-[11px] font-semibold text-slate-500 uppercase tracking-wider">
+        <span>页面导航</span>
+        <span id="sidebar-page-count" class="text-slate-400">7 页</span>
+      </div>
+      <div id="thumbnail-list" class="flex-1 overflow-y-auto p-2.5 space-y-2">
+        <!-- Populated dynamically -->
+      </div>
+    </aside>
+
+    <!-- Left Pane: Original PDF Viewer -->
+    <section id="left-pane" class="flex-1 h-full overflow-y-auto bg-[#e6ebf1] p-4 sm:p-6 selectable-pane relative">
+      <div id="original-pages-container" class="flex flex-col items-center">
+        <!-- Original PDF Canvas pages or high-fidelity simulated pages injected here -->
+      </div>
+    </section>
+
+    <!-- Center Divider Handle -->
+    <div id="divider-handle" class="w-1.5 bg-slate-200 hover:bg-blue-400 cursor-col-resize flex items-center justify-center transition-colors shrink-0 z-10" title="拖动调整左右分栏宽度">
+      <div class="w-0.5 h-8 bg-slate-400 rounded-full"></div>
+    </div>
+
+    <!-- Right Pane: Translated Document Viewer -->
+    <section id="right-pane" class="flex-1 h-full overflow-y-auto bg-[#f1f5f9] p-4 sm:p-6 selectable-pane relative">
+      <div id="translated-pages-container" class="flex flex-col items-center">
+        <!-- Translated pages injected here -->
+      </div>
+    </section>
+
+  </div>
+
+  <!-- Floating Selection Tooltip & Instant Translation Popover -->
+  <div id="selection-popover" class="hidden fixed z-50 bg-white border border-slate-200 shadow-2xl rounded-xl p-3.5 max-w-sm w-80 text-xs">
+    <div class="flex items-center justify-between border-b border-slate-100 pb-2 mb-2">
+      <span class="font-semibold text-blue-600 flex items-center gap-1.5">
+        <i data-lucide="sparkles" class="w-3.5 h-3.5"></i>
+        <span>划词即时翻译</span>
+      </span>
+      <div class="flex items-center gap-1">
+        <button onclick="copySelectedSource()" class="px-2 py-0.5 rounded bg-slate-100 hover:bg-slate-200 text-slate-600 text-[11px] font-medium transition">复制原文</button>
+        <button onclick="closeSelectionPopover()" class="p-0.5 text-slate-400 hover:text-slate-600">
+          <i data-lucide="x" class="w-3.5 h-3.5"></i>
+        </button>
+      </div>
+    </div>
+    <div id="popover-source" class="text-slate-500 italic line-clamp-3 mb-2 bg-slate-50 p-2 rounded border border-slate-100 leading-relaxed"></div>
+    <div id="popover-result" class="text-slate-800 leading-relaxed font-medium max-h-40 overflow-y-auto">正在翻译...</div>
+  </div>
+
+  <!-- Engine Settings Modal -->
+  <div id="settings-modal" class="hidden fixed inset-0 z-50 bg-slate-900/40 backdrop-blur-xs flex items-center justify-center p-4">
+    <div class="bg-white rounded-2xl shadow-2xl border border-slate-200 max-w-lg w-full overflow-hidden text-xs">
+      <div class="px-5 py-4 border-b border-slate-100 flex items-center justify-between bg-slate-50/60">
+        <div class="flex items-center gap-2">
+          <div class="w-7 h-7 rounded-lg bg-blue-600 text-white flex items-center justify-center">
+            <i data-lucide="sliders" class="w-4 h-4"></i>
+          </div>
+          <div>
+            <h3 class="text-sm font-bold text-slate-800">翻译引擎设置</h3>
+            <p class="text-[11px] text-slate-500">默认内置免配置多引擎自动容灾，也支持接入大模型 API</p>
+          </div>
+        </div>
+        <button onclick="closeSettingsModal()" class="p-1 rounded-lg text-slate-400 hover:text-slate-600 hover:bg-slate-100">
+          <i data-lucide="x" class="w-4 h-4"></i>
+        </button>
+      </div>
+
+      <div class="p-5 space-y-4">
+        <!-- Engine Mode Selection -->
+        <div class="space-y-2">
+          <label class="block font-semibold text-slate-700">选择主翻译引擎</label>
+          <div class="grid grid-cols-1 gap-2">
+            <label class="flex items-start gap-3 p-3 rounded-xl border border-slate-200 cursor-pointer hover:border-blue-400 bg-blue-50/30">
+              <input type="radio" name="engine-mode" value="builtin" checked onchange="toggleCustomLLMFields()" class="mt-0.5 text-blue-600" />
+              <div>
+                <div class="font-bold text-slate-800 flex items-center gap-1.5">
+                  <span>内置免配置多引擎管道（推荐 · 开箱即用）</span>
+                  <span class="px-1.5 py-0.5 rounded bg-emerald-100 text-emerald-700 text-[10px]">无需 Key</span>
+                </div>
+                <p class="text-[11px] text-slate-500 mt-0.5">优先调用 Google GTX 学术神经网络直连接口，异常时自动无缝降级至 MyMemory 公共通道，100% 稳定可用。</p>
+              </div>
+            </label>
+
+            <label class="flex items-start gap-3 p-3 rounded-xl border border-slate-200 cursor-pointer hover:border-blue-400">
+              <input type="radio" name="engine-mode" value="custom-llm" onchange="toggleCustomLLMFields()" class="mt-0.5 text-blue-600" />
+              <div>
+                <div class="font-bold text-slate-800">自定义大模型 API（OpenAI / DeepSeek / Gemini / 本地 Ollama）</div>
+                <p class="text-[11px] text-slate-500 mt-0.5">填入您自己的 API Key 与接口地址进行深度学术润色（失败时仍可自动回退至内置引擎）。</p>
+              </div>
+            </label>
+          </div>
+        </div>
+
+        <!-- Custom LLM Configuration Fields -->
+        <div id="custom-llm-fields" class="hidden space-y-3 pt-2 border-t border-slate-100">
+          <div>
+            <label class="block font-semibold text-slate-700 mb-1">API 接口格式</label>
+            <select id="llm-provider-type" onchange="applyProviderPreset()" class="w-full px-3 py-2 rounded-lg border border-slate-200 bg-slate-50 text-slate-700 focus:outline-none focus:border-blue-500">
+              <option value="openai">OpenAI 兼容接口 (DeepSeek / OpenAI / Ollama / 硅基流动)</option>
+              <option value="gemini">Google Gemini 原生接口 (generativelanguage.googleapis.com)</option>
+            </select>
+          </div>
+
+          <div>
+            <label class="block font-semibold text-slate-700 mb-1">API Base URL</label>
+            <input id="llm-base-url" type="text" value="https://api.deepseek.com/v1" placeholder="例如 https://api.openai.com/v1 或 http://localhost:11434/v1" class="w-full px-3 py-2 rounded-lg border border-slate-200 focus:outline-none focus:border-blue-500" />
+          </div>
+
+          <div class="grid grid-cols-2 gap-3">
+            <div>
+              <label class="block font-semibold text-slate-700 mb-1">API Key</label>
+              <input id="llm-api-key" type="password" placeholder="sk-... (本地 Ollama 可留空)" class="w-full px-3 py-2 rounded-lg border border-slate-200 focus:outline-none focus:border-blue-500" />
+            </div>
+            <div>
+              <label class="block font-semibold text-slate-700 mb-1">模型名称 (Model)</label>
+              <input id="llm-model-name" type="text" value="deepseek-chat" placeholder="deepseek-chat / gpt-4o-mini" class="w-full px-3 py-2 rounded-lg border border-slate-200 focus:outline-none focus:border-blue-500" />
+            </div>
+          </div>
+
+          <label class="flex items-center gap-2 text-[11px] text-slate-600 pt-1 cursor-pointer">
+            <input id="llm-fallback-builtin" type="checkbox" checked class="rounded text-blue-600" />
+            <span>当自定义 API 遇到跨域或网络错误时，自动降级使用内置免费翻译引擎</span>
+          </label>
+        </div>
+      </div>
+
+      <div class="px-5 py-3.5 bg-slate-50 border-t border-slate-100 flex justify-end gap-2">
+        <button onclick="closeSettingsModal()" class="px-4 py-2 rounded-lg border border-slate-200 bg-white text-slate-600 hover:bg-slate-50 font-medium">取消</button>
+        <button onclick="saveEngineSettings()" class="px-4 py-2 rounded-lg bg-blue-600 hover:bg-blue-700 text-white font-medium shadow-2xs">保存并应用设置</button>
+      </div>
+    </div>
+  </div>
+
+  <!-- Toast Notification Container -->
+  <div id="toast-container" class="fixed bottom-4 right-4 z-50 flex flex-col gap-2 pointer-events-none"></div>
+
+  <script>
+    // =========================================================================
+    // 1. PDF.js Worker Initialization
+    // =========================================================================
+    if (window.pdfjsLib) {
+      pdfjsLib.GlobalWorkerOptions.workerSrc = 'https://cdnjs.cloudflare.com/ajax/libs/pdf.js/3.11.174/pdf.worker.min.js';
+    }
+
+    // =========================================================================
+    // 2. Application State & Engine Config
+    // =========================================================================
+    const state = {
+      isDemo: true,
+      fileName: 'RoboFish-VLA_An_Underwater_Vision-Language-Action_Model_for_Robotic_Fish_Intelligent_Swimming.pdf',
+      pdfDoc: null,
+      totalPages: 7,
+      currentPage: 1,
+      zoom: 1.0,
+      viewMode: 'split', // 'split' | 'original' | 'translated'
+      syncScroll: true,
+      isSyncingLeft: false,
+      isSyncingRight: false,
+      sidebarOpen: true,
+      isBatchTranslating: false,
+      cancelBatchFlag: false,
+      lastSelectedText: '',
+      pagesData: [], // { pageNum, sectionTitle, paragraphs: string[], originalText, originalHtml, translatedHtml, status }
+      engineConfig: {
+        mode: 'builtin', // 'builtin' | 'custom-llm'
+        providerType: 'openai',
+        baseUrl: 'https://api.deepseek.com/v1',
+        apiKey: '',
+        model: 'deepseek-chat',
+        fallbackToBuiltin: true
+      }
+    };
+
+    // =========================================================================
+    // 3. Preloaded Complete 7-Page Demo Data (RoboFish-VLA)
+    // =========================================================================
+    const DEMO_PAGES = [
+      {
+        pageNum: 1,
+        sectionTitle: "标题、摘要与引言 (I. Introduction)",
+        originalHtml: `
+          <div class="text-[10px] text-slate-500 border-b border-slate-200 pb-2 mb-4 flex justify-between">
+            <span>2026 IEEE 22nd International Conference on Automation Science and Engineering (CASE)</span>
+            <span>August 17-21, 2026. Shenyang, China</span>
+          </div>
+          <div class="text-center mb-5">
+            <h1 class="text-[18px] font-bold text-slate-900 leading-snug mb-2">RoboFish-VLA: An Underwater Vision-Language-Action Model for Robotic Fish Intelligent Swimming</h1>
+            <p class="text-[11.5px] text-slate-700 font-medium">Bin Peng<sup>1,2</sup>, Tiandong Zhang<sup>1,*</sup>, Ruidong Wang<sup>1</sup>, Shaowei Cui<sup>1</sup>, and Shuo Wang<sup>1,2</sup></p>
+            <p class="text-[10px] text-slate-500 mt-1">State Key Laboratory of Multimodal Artificial Intelligence Systems, Institute of Automation, Chinese Academy of Sciences</p>
+          </div>
+          <div class="academic-two-col text-[11px] leading-[1.52] text-slate-800 space-y-2.5 text-justify">
+            <p><strong>Abstract—</strong>Vision-Language-Action (VLA) models have found increasing applications across various domains. However, their application in underwater environments remains underexplored due to degraded visual perception, complex hydrodynamics, and limited onboard computational resources. To bridge these gaps, we propose <strong>RoboFish-VLA</strong>, an embedded vision-language-action framework designed for intelligent swimming control of biomimetic robotic fish. We construct a real-world multimodal dataset containing approximately 11K egocentric vision-language-action samples collected from robotic fish deployments. RoboFish-VLA predicts short-horizon action sequences conditioned on visual observations, language task prompts, and historical motion states, allowing the model to compensate for slow actuation dynamics and oscillatory motion typical in biomimetic swimming. The system is deployed on an embedded robotic fish platform and evaluated through real-world experiments including narrow-gate navigation and language-guided target pursuit. The results suggest that language-conditioned task specification and historical motion feedback can improve robust decision-making for controlled underwater robotic-fish navigation.</p>
+            <h2 class="text-[12px] font-bold text-center tracking-wide pt-2 pb-1">I. INTRODUCTION</h2>
+            <p>Robotic fish, inspired by the structure and locomotion of real fish, demonstrate excellent mobility and hold promise for various underwater tasks [1]. Enhancing their autonomy to achieve intelligent swimming has become an important research goal [2]. However, this objective faces multiple challenges, including nonlinear hydrodynamic disturbances [3], degraded underwater visibility due to light attenuation and turbidity [4], and limitations in onboard computational and mechanical resources [5]. These factors necessitate a robust, generalizable control framework tailored for underwater conditions.</p>
+            <p>Recently, vision-language-action (VLA) models have gained traction in embodied AI research [6]. By conditioning action prediction on both visual observations and task instructions, VLA models provide a flexible interface for specifying high-level robotic objectives and can potentially improve generalization beyond single-task imitation policies. While most existing studies focus on terrestrial scenarios such as household robotics and autonomous driving, recent efforts have begun exploring VLA paradigms for underwater autonomous vehicles.</p>
+            <p>However, VLA research for biomimetic underwater vehicles (BUVs), such as robotic fish, remains largely unexplored. Unlike conventional AUVs that rely on vectored propulsion for relatively stable motion, BUVs typically achieve locomotion through periodic body undulation or fin oscillation. This propulsion mechanism introduces significant viewpoint oscillations in onboard visual observations. Furthermore, the highly coupled and nonlinear hydrodynamics of BUVs lead to more complex motion dynamics and control behaviors compared with traditional AUV platforms.</p>
+            <p>Deploying VLA models on BUV platforms also introduces several additional challenges. First, the continuous body oscillations lead to unstable visual inputs and motion blur. Second, collecting large-scale real-world training data is considerably more difficult due to the limited endurance and experimental costs. Third, BUV platforms typically operate under strict onboard computational constraints.</p>
+            <p>To address these challenges, we propose <strong>RoboFish-VLA</strong> (as shown in Fig. 1), an embedded vision-language-action model designed for intelligent swimming control of underwater robotic fish. Our approach introduces three key innovations:</p>
+            <ul class="list-disc pl-4 space-y-1">
+              <li>We construct a real-world egocentric robotic-fish dataset with synchronized underwater visual observations, language task prompts, yaw feedback, and discrete locomotion primitives.</li>
+              <li>We propose a language-conditioned VLA policy that fuses enhanced underwater vision with historical yaw/action feedback for high-level locomotion primitive prediction.</li>
+              <li>We deploy the proposed policy on a biomimetic robotic fish through a CPG-based locomotion interface and validate it in closed-loop pool experiments involving narrow-gate navigation and target pursuit.</li>
+            </ul>
+          </div>
+        `,
+        translatedHtml: `
+          <div class="text-[10px] text-slate-500 border-b border-slate-200 pb-2 mb-4 flex justify-between">
+            <span>2026 IEEE 第22届自动化科学与工程国际会议（CASE）</span>
+            <span>2026年8月17日–21日 · 中国沈阳</span>
+          </div>
+          <div class="text-center mb-5">
+            <h1 class="text-[18px] font-bold text-slate-900 leading-snug mb-2">RoboFish-VLA：一种用于机器鱼智能游动的水下视觉-语言-动作模型</h1>
+            <p class="text-[11.5px] text-slate-700 font-medium">Bin Peng<sup>1,2</sup>, Tiandong Zhang<sup>1,*</sup>, Ruidong Wang<sup>1</sup>, Shaowei Cui<sup>1</sup>, Shuo Wang<sup>1,2</sup></p>
+            <p class="text-[10px] text-slate-500 mt-1">中国科学院自动化研究所 多模态人工智能系统全国重点实验室 · 中国科学院大学人工智能学院</p>
+          </div>
+          <div class="academic-two-col text-[11.5px] leading-[1.65] text-slate-800 space-y-2.5 translated-doc">
+            <p class="translated-para" contenteditable="true"><strong>摘要——</strong>视觉-语言-动作（VLA）模型已在多个领域获得日益广泛的应用。然而，受限于视觉感知退化、复杂的水动力学特性以及有限的机载计算资源，VLA模型在水下环境中的应用仍缺乏充分探索。为填补这一空白，我们提出了 <strong>RoboFish-VLA</strong>——一种专为仿生机器鱼智能游动控制设计的嵌入式视觉-语言-动作框架。我们构建了一个包含约 11K 组第一人称视角（egocentric）视觉-语言-动作样本的真实世界多模态数据集，数据均采集自机器鱼的实际部署过程。RoboFish-VLA 基于视觉观测、语言任务提示以及历史运动状态，预测短时域动作序列，从而使模型能够补偿仿生游动中典型的致动器响应滞后和周期性振荡运动。该系统已部署在嵌入式机器鱼平台上，并通过窄门穿行和语言引导的目标追踪等真实水池实验进行了评估。结果表明，结合语言条件的任务指令与历史运动反馈，能够显著提升水下仿生机器鱼受控导航的鲁棒决策能力。</p>
+            <h2 class="text-[12.5px] font-bold text-center tracking-wide pt-2 pb-1">一、 引言</h2>
+            <p class="translated-para" contenteditable="true">受真实鱼类结构与运动方式的启发，仿生机器鱼展现出卓越的机动性，在各类水下任务中具有广阔的应用前景 [1]。提升其自主性以实现智能游动已成为一项重要的研究目标 [2]。然而，这一目标面临多重挑战，包括非线性水动力干扰 [3]、光衰减与水体浑浊导致的视觉能见度退化 [4]，以及机载计算与机械资源的限制 [5]。这些因素迫切需要一种专为水下环境定制的、兼具鲁棒性与泛化能力的控制框架。</p>
+            <p class="translated-para" contenteditable="true">近年来，视觉-语言-动作（VLA）模型在具身智能（Embodied AI）研究中备受关注 [6]。通过将动作预测建立在视觉观测和任务指令的双重条件之上，VLA模型为指定高层机器人目标提供了灵活的接口，并有望超越单任务模仿学习策略的泛化极限。尽管现有研究大多集中在家庭机器人和自动驾驶等陆地场景，近期已有工作开始探索水下自主航行器（AUV）的VLA范式。</p>
+            <p class="translated-para" contenteditable="true">然而，针对仿生水下航行器（BUV，如机器鱼）的VLA研究仍基本处于空白状态。与依赖矢量推进实现相对平稳运动的传统AUV不同，BUV通常通过身体的周期性波动或鱼鳍摆动来产生推力。这种推进机制会在机载视觉观测中引入显著的视角振荡。此外，BUV高度耦合且非线性的水动力学特性使其运动动态与控制行为比传统AUV平台复杂得多。</p>
+            <p class="translated-para" contenteditable="true">在BUV平台上部署VLA模型还面临以下三大具体难题：第一，持续的身体摆动导致机载画面剧烈晃动和运动模糊，严重降低视觉感知及视觉-语言对齐的可靠性；第二，受限于仿生机器人的续航时间、复杂的控制方式及高昂的实验成本，大规模采集真实水下训练数据极具挑战性；第三，BUV平台通常在严格的机载计算资源限制下运行。</p>
+            <p class="translated-para" contenteditable="true">为应对上述挑战，我们提出了 <strong>RoboFish-VLA</strong>（如图 1 所示），一种专为水下机器鱼智能游动控制设计的嵌入式视觉-语言-动作模型。本文的主要创新点如下：</p>
+            <ul class="list-disc pl-4 space-y-1">
+              <li class="translated-para" contenteditable="true">构建了一个真实世界第一人称视角的机器鱼数据集，包含时间同步的水下视觉观测、语言任务提示、偏航角（yaw）反馈以及离散运动基元；</li>
+              <li class="translated-para" contenteditable="true">提出了一种语言条件的VLA策略，将增强后的水下视觉特征与历史偏航角/动作反馈相融合，用于预测高层运动基元；</li>
+              <li class="translated-para" contenteditable="true">通过基于中枢模式发生器（CPG）的运动控制接口，将所提策略部署到仿生机器鱼上，并在包含窄门穿行和目标追踪的闭环水池实验中验证了其有效性。</li>
+            </ul>
+          </div>
+        `
+      },
+      {
+        pageNum: 2,
+        sectionTitle: "系统总览与相关工作 (II. Related Works)",
+        originalHtml: `
+          <div class="border border-slate-200 rounded-lg p-3.5 bg-slate-50/70 mb-4">
+            <div class="flex items-center justify-between text-[10px] text-slate-500 mb-2">
+              <span class="font-bold text-slate-700">Fig. 1. Overview of RoboFish-VLA Framework</span>
+              <span>Pipeline Diagram</span>
+            </div>
+            <div class="grid grid-cols-3 gap-2 text-[10px] text-center">
+              <div class="bg-white p-2 rounded border border-slate-200">
+                <div class="font-bold text-blue-700 mb-1">1. Data Collection</div>
+                <div class="text-slate-600">Egocentric visual data + IMU Yaw + Expert teleoperation (~11K samples)</div>
+              </div>
+              <div class="bg-blue-50/70 p-2 rounded border border-blue-200">
+                <div class="font-bold text-indigo-700 mb-1">2. RoboFish-VLA Backbone</div>
+                <div class="text-slate-700">SigLIP + Llama3.2-1B + Task Prompt ("Navigate gate & chase yellow ball")</div>
+              </div>
+              <div class="bg-white p-2 rounded border border-slate-200">
+                <div class="font-bold text-emerald-700 mb-1">3. Embedded Deployment</div>
+                <div class="text-slate-600">Jetson Orin NX → Predicted CPG biological rhythms → Biomimetic Fish</div>
+              </div>
+            </div>
+            <p class="text-[10px] text-slate-600 mt-2 leading-snug"><strong>Fig. 1.</strong> The system collects egocentric underwater visual data from a biomimetic robotic fish and trains a language-conditioned policy to predict high-level locomotion tokens from enhanced image sequences, task prompts, and historical motion feedback.</p>
+          </div>
+          <div class="academic-two-col text-[11px] leading-[1.55] text-slate-800 space-y-2.5 text-justify">
+            <h2 class="text-[12px] font-bold text-center tracking-wide pb-1">II. RELATED WORKS</h2>
+            <h3 class="text-[11px] font-bold italic">A. Learning-based Underwater Robot Autonomy</h3>
+            <p>Achieving robust autonomy for underwater robots remains a long-standing challenge due to visual degradation, complex hydrodynamics, and limited availability of large-scale training data. Vision-based perception plays a central role in enabling underwater navigation, supporting tasks such as obstacle avoidance [7], object detection [8], and goal-directed navigation [9], [10], [11].</p>
+            <p>Early approaches to underwater robot control largely relied on classical control strategies or handcrafted perception pipelines, which often exhibit limited robustness when deployed in unstructured aquatic environments. Recent research has explored data-driven behavior learning methods to improve adaptability. In particular, imitation learning has been applied to underwater navigation and control tasks, including visual imitation for AUV navigation [12], collision avoidance [13], goal-conditioned control [14], and operation in confined underwater environments [15].</p>
+            <p>Despite these advances, most existing learning-based approaches focus on specific tasks and rely on carefully curated demonstrations. As a result, the learned policies often lack flexibility and struggle to generalize across multiple tasks or environments. Furthermore, these methods typically rely on single-modality inputs such as vision, which limits their ability to reason about high-level task objectives.</p>
+            <h3 class="text-[11px] font-bold italic pt-1">B. Vision-Language-Action Models for Embodied Agents</h3>
+            <p>Recent progress in embodied artificial intelligence has been driven by the emergence of VLA models, which extend vision-language models by incorporating action prediction capabilities. These models enable robots to interpret natural language instructions and generate action sequences conditioned on multimodal observations.</p>
+            <p>Several representative systems have demonstrated the effectiveness of this paradigm. RT-2 integrates large vision-language models with robotic control policies to enable semantic reasoning for manipulation tasks [16]. OpenVLA proposes a scalable open-source VLA framework trained on large-scale robot datasets [17]. More recently, Pi-0.5 [18] and SmolVLA [19] introduce compact VLA architectures designed for efficient robot learning and deployment.</p>
+            <p>Building upon these advances, several works have recently attempted to extend the VLA paradigm to underwater robotics. For instance, NAUTILUS introduces an underwater vision-language model trained on a large-scale instruction-following dataset to improve semantic understanding under severe visual degradation [20].</p>
+          </div>
+        `,
+        translatedHtml: `
+          <div class="border border-blue-100 rounded-lg p-3.5 bg-blue-50/40 mb-4">
+            <div class="flex items-center justify-between text-[10px] text-slate-500 mb-2">
+              <span class="font-bold text-blue-900">图 1：RoboFish-VLA 整体系统框架总览</span>
+              <span>系统流程图示</span>
+            </div>
+            <div class="grid grid-cols-3 gap-2 text-[10px] text-center">
+              <div class="bg-white p-2 rounded border border-slate-200">
+                <div class="font-bold text-blue-700 mb-1">1. 多模态数据采集</div>
+                <div class="text-slate-600">第一人称水下视觉 + IMU偏航角 + 专家遥控轨迹（约 11K 样本）</div>
+              </div>
+              <div class="bg-blue-50 p-2 rounded border border-blue-200">
+                <div class="font-bold text-indigo-700 mb-1">2. RoboFish-VLA 主干模型</div>
+                <div class="text-slate-700">SigLIP + Llama3.2-1B + 任务指令（“穿过窄门并追逐黄球”）</div>
+              </div>
+              <div class="bg-white p-2 rounded border border-slate-200">
+                <div class="font-bold text-emerald-700 mb-1">3. 嵌入式边缘部署</div>
+                <div class="text-slate-600">Jetson Orin NX → 预测 CPG 生物节律 → 驱动仿生机器鱼</div>
+              </div>
+            </div>
+            <p class="text-[10.5px] text-slate-600 mt-2 leading-snug translated-para" contenteditable="true"><strong>图 1.</strong> 系统从仿生机器鱼采集第一人称水下视觉数据，训练语言条件策略以根据增强图像序列、任务提示和历史运动反馈预测高层运动 Token，并通过 CPG 接口转化为节律控制指令。</p>
+          </div>
+          <div class="academic-two-col text-[11.5px] leading-[1.65] text-slate-800 space-y-2.5 translated-doc">
+            <h2 class="text-[12.5px] font-bold text-center tracking-wide pb-1">二、 相关工作</h2>
+            <h3 class="text-[11.5px] font-bold">A. 基于学习的水下机器人自主控制</h3>
+            <p class="translated-para" contenteditable="true">由于视觉退化、水动力复杂以及大规模训练数据匮乏，实现水下机器人的鲁棒自主控制一直是一项长期挑战。基于视觉的感知在支持水下避障 [7]、目标检测 [8] 和目标导向导航 [9]–[11] 等任务中发挥着核心作用。</p>
+            <p class="translated-para" contenteditable="true">早期的水下机器人控制方法主要依赖经典控制策略或手工设计的感知流水线，在非结构化水域中往往表现出较差的鲁棒性。近年来，研究人员开始探索数据驱动的行为学习方法以提升适应性。特别是模仿学习（Imitation Learning）已被应用于水下导航与控制任务，包括 AUV 视觉导航 [12]、避障 [13]、目标条件控制 [14] 以及受限水下环境作业 [15]。</p>
+            <p class="translated-para" contenteditable="true">尽管取得了这些进展，现有基于学习的方法大多局限于特定单一任务，且依赖精心筛选的演示数据。因此，学得的策略往往缺乏灵活性，难以跨任务或跨环境泛化。此外，这些方法通常仅依赖视觉等单模态输入，限制了其对高层任务目标的推理能力。</p>
+            <h3 class="text-[11.5px] font-bold pt-1">B. 面向具身智能体的视觉-语言-动作模型</h3>
+            <p class="translated-para" contenteditable="true">具身人工智能的近期突破得益于 VLA 模型的兴起，它将视觉-语言模型（VLM）扩展至动作预测领域，使机器人能够理解自然语言指令并根据多模态观测生成动作序列。</p>
+            <p class="translated-para" contenteditable="true">多个代表性系统已证明了这一范式的有效性。RT-2 将大型视觉-语言模型与机器人控制策略相结合，实现了操作任务的语义推理 [16]；OpenVLA 提出了在大规模机器人数据集上训练的可扩展开源 VLA 框架 [17]；近期，Pi-0.5 [18] 和 SmolVLA [19] 引入了专为高效学习与部署设计的紧凑型 VLA 架构。</p>
+            <p class="translated-para" contenteditable="true">在此基础上，近期已有研究尝试将 VLA 范式引入水下机器人领域。例如，NAUTILUS 提出了在大型指令跟随数据集上训练的水下视觉-语言模型，以提升严重视觉退化下的语义理解能力 [20]。</p>
+          </div>
+        `
+      },
+      {
+        pageNum: 3,
+        sectionTitle: "机器鱼平台与问题建模 (III. Method - A & B)",
+        originalHtml: `
+          <div class="academic-two-col text-[11px] leading-[1.55] text-slate-800 space-y-2.5 text-justify">
+            <p>USIM proposes a large-scale simulation-based dataset for underwater robot learning, while the U0 model integrates multimodal perception and control for autonomous underwater agents [21]. However, most existing works remain limited to simulation environments or conventional AUV platforms, and the deployment of VLA models on biomimetic underwater robots with complex locomotion dynamics remains largely unexplored.</p>
+            <h3 class="text-[11px] font-bold italic pt-1">C. Robotic Fish Platform</h3>
+            <p>We adopt the biomimetic robotic fish <strong>RoboDact</strong> [22], inspired by the <em>Dactylopterus volitans</em> (flying gurnard), as our experimental platform. RoboDact features a hybrid propulsion system combining pectoral and caudal fin actuation, enabling agile and stable underwater motion. It is equipped with a multi-fin control system based on central pattern generators (CPG) and integrates an onboard visual sensor and inertial measurement unit (IMU).</p>
+            <h2 class="text-[12px] font-bold text-center tracking-wide pt-2 pb-1">III. METHOD</h2>
+            <h3 class="text-[11px] font-bold italic">A. Problem Formulation and Dataset</h3>
+            <p>We formulate the control of a robotic fish as a vision-language-action sequential decision-making problem, where the robot predicts control actions based on multimodal observations including visual perception, historical states, and language task instructions.</p>
+            <p>To address the challenges posed by nonlinear dynamics in underwater environments, we incorporate historical motion states and previously executed actions to form a closed-loop feedback representation. The constructed multimodal dataset is formulated as:</p>
+            <div class="bg-slate-50 border border-slate-200 rounded p-2 my-2 text-center font-serif text-[11px]">
+              <em>D</em> = ({<em>I</em><sub>t-n1+1</sub>, ..., <em>I</em><sub>t</sub>}, {<em>Y</em><sub>t-n2+1</sub>, ..., <em>Y</em><sub>t</sub>}, {<em>a</em><sub>t-n2</sub>, ..., <em>a</em><sub>t-1</sub>}, <em>τ</em>) &nbsp;&nbsp;(1)
+            </div>
+            <p>where {<em>I</em><sub>t-k</sub>} represents a sequence of <em>n</em><sub>1</sub> egocentric RGB images captured over the past <em>n</em><sub>1</sub> seconds at a sampling rate of 1 Hz. {<em>Y</em><sub>t-j</sub>} represents the historical yaw state sequence, {<em>a</em><sub>t-j</sub>} denotes previously executed control actions, and <em>τ</em> is a natural language task prompt. We set <em>n</em><sub>1</sub> = 5 and <em>n</em><sub>2</sub> = 5.</p>
+            <h3 class="text-[11px] font-bold italic pt-1">B. Multimodal Representation</h3>
+            <p>To enable unified reasoning over heterogeneous sensory inputs, all input modalities are transformed into a shared token representation. Each egocentric RGB image is first processed by an underwater image enhancement module and encoded into visual feature embeddings. To avoid discontinuities near angular boundaries, the yaw angle <em>y</em> is converted into a two-dimensional polar representation [cos(<em>y</em>), sin(<em>y</em>)].</p>
+            <p>Historical continuous joint control commands are quantized and mapped into a predefined set of discrete motion primitives (forward propulsion, turning maneuvers, stop), while the language prompt is tokenized and embedded into the shared representation space.</p>
+          </div>
+        `,
+        translatedHtml: `
+          <div class="academic-two-col text-[11.5px] leading-[1.65] text-slate-800 space-y-2.5 translated-doc">
+            <p class="translated-para" contenteditable="true">USIM 提出了用于水下机器人学习的大规模仿真数据集，而 U0 模型则整合了自主水下智能体的多模态感知与控制 [21]。然而，现有工作大多局限于仿真环境或传统 AUV 平台，将 VLA 模型部署于具有复杂运动动态的仿生水下机器人上仍鲜有探索。</p>
+            <h3 class="text-[11.5px] font-bold pt-1">C. 机器鱼实验平台</h3>
+            <p class="translated-para" contenteditable="true">我们采用受飞鲂鮄（<em>Dactylopterus volitans</em>）启发的仿生机器鱼 <strong>RoboDact</strong> [22] 作为实验平台。RoboDact 具备结合胸鳍与尾鳍驱动的混合推进系统，能够实现敏捷且稳定的水下运动。它配备了基于中枢模式发生器（CPG）的多鳍控制系统，并集成了机载视觉传感器与惯性测量单元（IMU），可实现水下第一人称感知与实时状态估计。</p>
+            <h2 class="text-[12.5px] font-bold text-center tracking-wide pt-2 pb-1">三、 方法</h2>
+            <h3 class="text-[11.5px] font-bold">A. 问题建模与数据集构建</h3>
+            <p class="translated-para" contenteditable="true">我们将机器鱼的控制建模为一个视觉-语言-动作序贯决策问题：在每个时间步 <em>t</em>，机器人基于视觉感知、历史状态和语言任务指令等多模态观测预测控制动作。</p>
+            <p class="translated-para" contenteditable="true">为应对水下非线性动力学带来的挑战，我们引入历史运动状态和此前已执行的动作，构建闭环反馈表示，使模型能够捕捉感知与控制之间的时间依赖关系。构建的多模态数据集样本表示为：</p>
+            <div class="bg-blue-50/60 border border-blue-200 rounded p-2 my-2 text-center font-serif text-[11.5px] text-slate-900">
+              <em>D</em> = ({<em>I</em><sub>t-n1+1</sub>, ..., <em>I</em><sub>t</sub>}, {<em>Y</em><sub>t-n2+1</sub>, ..., <em>Y</em><sub>t</sub>}, {<em>a</em><sub>t-n2</sub>, ..., <em>a</em><sub>t-1</sub>}, <em>τ</em>) &nbsp;&nbsp;(1)
+            </div>
+            <p class="translated-para" contenteditable="true">其中，{<em>I</em><sub>t-k</sub>} 表示过去 <em>n</em><sub>1</sub> 秒内以 1 Hz 采样率捕获的第一人称 RGB 图像序列（注：1 Hz 为高层运动基元更新的决策频率）；{<em>Y</em><sub>t-j</sub>} 表示历史偏航角（yaw）状态序列，{<em>a</em><sub>t-j</sub>} 表示历史执行动作序列，<em>τ</em> 为自然语言任务提示。在实现中，我们设定视觉历史长度 <em>n</em><sub>1</sub> = 5，状态/动作历史长度 <em>n</em><sub>2</sub> = 5。</p>
+            <h3 class="text-[11.5px] font-bold pt-1">B. 多模态表示</h3>
+            <p class="translated-para" contenteditable="true">为实现异构传感器输入与任务描述的统一推理，所有输入模态均被转换为共享的 Token 表示。每帧水下 RGB 图像首先经过水下图像增强模块处理以改善色彩与对比度，再由视觉编码器提取特征嵌入。为避免偏航角 <em>y</em> 在边界处出现数值不连续，将其转换为二维极坐标表示 [cos(<em>y</em>), sin(<em>y</em>)]。</p>
+            <p class="translated-para" contenteditable="true">历史连续多关节控制指令被量化并映射到预定义的离散运动基元集合（如直行、左转、右转、停止等动作词表 Token），同时自然语言提示通过分词器嵌入共享空间并按时间顺序拼接。</p>
+          </div>
+        `
+      },
+      {
+        pageNum: 4,
+        sectionTitle: "RoboFish-VLA 架构与神经-CPG接口 (III. Method - C & D)",
+        originalHtml: `
+          <div class="border border-slate-200 rounded-lg p-3 bg-slate-50/70 mb-4">
+            <div class="text-[10px] font-bold text-slate-700 mb-1.5">Fig. 2. Architecture of RoboFish-VLA & AE-based Neuro-CPG Interface</div>
+            <div class="grid grid-cols-4 gap-1.5 text-[9.5px] text-center">
+              <div class="bg-white p-1.5 rounded border border-slate-200"><strong>Vision Stream</strong><br/>Deep WaveNet → SigLIP-MLP</div>
+              <div class="bg-white p-1.5 rounded border border-slate-200"><strong>Task & State</strong><br/>Prompt + [cos(y), sin(y)]</div>
+              <div class="bg-indigo-50 p-1.5 rounded border border-indigo-200"><strong>VLA Backbone</strong><br/>LLaMA-3.2-1B (LoRA)</div>
+              <div class="bg-emerald-50 p-1.5 rounded border border-emerald-200"><strong>Neuro-CPG</strong><br/>AE Decoder → (A, ω, Δφ)</div>
+            </div>
+          </div>
+          <div class="academic-two-col text-[11px] leading-[1.52] text-slate-800 space-y-2 text-justify">
+            <h3 class="text-[11px] font-bold italic">C. Architecture of RoboFish-VLA</h3>
+            <p>We employ a <strong>Deep WaveNet</strong> module [23] to restore underwater images and adopt <strong>SigLIP-400M</strong> [24] as the visual encoder. We instantiate the language backbone using <strong>LLaMA-3.2-1B</strong> [25] as a representative lightweight model, which jointly models dependencies across visual observations, motion feedback, and task semantics through self-attention.</p>
+            <p>To deploy discrete action tokens on the multi-joint robotic fish, we introduce a <strong>neuro-CPG interface</strong> based on an autoencoder architecture. The encoder <em>E</em><sub>φ</sub>(·) maps action token <em>a</em><sub>t</sub> into a latent representation <em>z</em><sub>t</sub> = <em>E</em><sub>φ</sub>(<em>a</em><sub>t</sub>) (2), and the decoder <em>D</em><sub>ψ</sub>(·) reconstructs the CPG rhythmic parameters:</p>
+            <div class="bg-slate-50 border border-slate-200 rounded p-2 my-1.5 text-center font-serif text-[10.5px]">
+              (<em>A</em><sub>t</sub>, <em>ω</em><sub>t</sub>, Δ<em>φ</em><sub>t</sub>) = <em>D</em><sub>ψ</sub>(<em>z</em><sub>t</sub>)<br/>
+              <em>θ̇</em><sub>i</sub> = <em>ω</em><sub>t</sub> + ∑<sub>j≠i</sub> <em>K</em><sub>ij</sub> sin(<em>θ</em><sub>j</sub> − <em>θ</em><sub>i</sub> − <em>φ</em><sub>ij</sub>), &nbsp; <em>q</em><sub>i</sub> = <em>A</em><sub>t</sub> sin <em>θ</em><sub>i</sub> &nbsp;&nbsp;(3)<br/>
+              <em>φ</em><sub>ij</sub> = (<em>i</em> − <em>j</em>)Δ<em>φ</em><sub>t</sub> &nbsp;&nbsp;(4)
+            </div>
+            <p>where <em>A</em><sub>t</sub>, <em>ω</em><sub>t</sub>, and Δ<em>φ</em><sub>t</sub> denote oscillation amplitude, frequency, and phase difference, and <em>q</em><sub>i</sub> is the resulting joint angle of the <em>i</em>-th actuator.</p>
+            <h3 class="text-[11px] font-bold italic pt-1">D. Training and Inference Details</h3>
+            <p>We freeze both SigLIP and Deep WaveNet during training, extend the LLaMA tokenizer to include locomotion tokens, unfreeze the embedding layer, and apply <strong>LoRA</strong> [26] (reducing trainable parameters to ~20.9%). The model is trained end-to-end with cross-entropy loss.</p>
+          </div>
+        `,
+        translatedHtml: `
+          <div class="border border-blue-100 rounded-lg p-3 bg-blue-50/40 mb-4">
+            <div class="text-[10px] font-bold text-blue-900 mb-1.5">图 2：RoboFish-VLA 模型架构与基于自编码器的神经-CPG接口</div>
+            <div class="grid grid-cols-4 gap-1.5 text-[9.5px] text-center">
+              <div class="bg-white p-1.5 rounded border border-slate-200"><strong>视觉流</strong><br/>Deep WaveNet → SigLIP-MLP</div>
+              <div class="bg-white p-1.5 rounded border border-slate-200"><strong>指令与状态</strong><br/>任务提示 + [cos(y), sin(y)]</div>
+              <div class="bg-indigo-50 p-1.5 rounded border border-indigo-200"><strong>VLA 主干网络</strong><br/>LLaMA-3.2-1B (LoRA微调)</div>
+              <div class="bg-emerald-50 p-1.5 rounded border border-emerald-200"><strong>神经-CPG接口</strong><br/>AE解码器 → (A, ω, Δφ)</div>
+            </div>
+          </div>
+          <div class="academic-two-col text-[11.5px] leading-[1.62] text-slate-800 space-y-2 translated-doc">
+            <h3 class="text-[11.5px] font-bold">C. RoboFish-VLA 模型架构</h3>
+            <p class="translated-para" contenteditable="true">我们采用 <strong>Deep WaveNet</strong> 模块 [23] 进行水下图像复原与增强，并利用 <strong>SigLIP-400M</strong> [24] 提取视觉语义特征。语言主干选用轻量级的 <strong>LLaMA-3.2-1B</strong> [25]，通过自注意力机制联合建模视觉观测、运动反馈与任务语义之间的依赖关系。</p>
+            <p class="translated-para" contenteditable="true">为将离散动作 Token 部署到多关节机器鱼上，我们引入了基于自编码器架构的<strong>神经-CPG 接口</strong>。编码器 <em>E</em><sub>φ</sub>(·) 将动作 Token <em>a</em><sub>t</sub> 映射为紧凑隐向量 <em>z</em><sub>t</sub> = <em>E</em><sub>φ</sub>(<em>a</em><sub>t</sub>) (2)，解码器 <em>D</em><sub>ψ</sub>(·) 重构出控制 CPG 振荡器的节律参数：</p>
+            <div class="bg-blue-50/60 border border-blue-200 rounded p-2 my-1.5 text-center font-serif text-[11px] text-slate-900">
+              (<em>A</em><sub>t</sub>, <em>ω</em><sub>t</sub>, Δ<em>φ</em><sub>t</sub>) = <em>D</em><sub>ψ</sub>(<em>z</em><sub>t</sub>)<br/>
+              <em>θ̇</em><sub>i</sub> = <em>ω</em><sub>t</sub> + ∑<sub>j≠i</sub> <em>K</em><sub>ij</sub> sin(<em>θ</em><sub>j</sub> − <em>θ</em><sub>i</sub> − <em>φ</em><sub>ij</sub>), &nbsp; <em>q</em><sub>i</sub> = <em>A</em><sub>t</sub> sin <em>θ</em><sub>i</sub> &nbsp;&nbsp;(3)<br/>
+              <em>φ</em><sub>ij</sub> = (<em>i</em> − <em>j</em>)Δ<em>φ</em><sub>t</sub> &nbsp;&nbsp;(4)
+            </div>
+            <p class="translated-para" contenteditable="true">其中 <em>A</em><sub>t</sub>、<em>ω</em><sub>t</sub> 和 Δ<em>φ</em><sub>t</sub> 分别代表控制节律游动的振幅、频率和相位差，<em>q</em><sub>i</sub> 为第 <em>i</em> 个致动器的目标关节角。</p>
+            <h3 class="text-[11.5px] font-bold pt-1">D. 训练与推理细节</h3>
+            <p class="translated-para" contenteditable="true">训练阶段冻结 SigLIP 和 Deep WaveNet 参数，扩展 LLaMA 词表以纳入运动基元 Token，解冻嵌入层并应用 <strong>LoRA</strong> [26] 进行高效微调（可训练参数降至全模型的约 20.9%），使用交叉熵损失进行端到端训练。</p>
+          </div>
+        `
+      },
+      {
+        pageNum: 5,
+        sectionTitle: "实验评估与离线准确率对比 (IV. Experiment - A & B)",
+        originalHtml: `
+          <div class="academic-two-col text-[11px] leading-[1.52] text-slate-800 space-y-2.5 text-justify">
+            <div class="bg-slate-50 border border-slate-200 rounded p-2 mb-2 text-center font-serif text-[11px]">
+              <em>L</em><sub>action</sub> = −∑<sub>i=1</sub><sup>n2</sup> log <em>p</em>(<em>a</em><sub>i</sub><sup>*</sup> | <em>Z</em><sub>t</sub>) &nbsp;&nbsp;(5)
+            </div>
+            <p>We use the <strong>Jetson Orin NX</strong> (16GB VRAM, 100 TOPS, 25W) for onboard inference, achieving a favorable balance between computational capability and energy efficiency, while training on RTX 6000 Ada GPUs.</p>
+            <h2 class="text-[12px] font-bold text-center tracking-wide pt-1 pb-1">IV. EXPERIMENT</h2>
+            <h3 class="text-[11px] font-bold italic">A. Baseline Method and Training</h3>
+            <p>We compare several baseline methods and ablation variants on 11K training samples and 2K test samples (trained for 20 epochs):</p>
+            <table class="w-full border-collapse border border-slate-300 text-[10px] my-2">
+              <caption class="font-bold text-slate-800 mb-1">TABLE I: ACCURACY COMPARISON OF DIFFERENT METHODS</caption>
+              <thead>
+                <tr class="bg-slate-100">
+                  <th class="border border-slate-300 px-2 py-1 text-left">Model</th>
+                  <th class="border border-slate-300 px-2 py-1 text-center">Acc (%) ↑</th>
+                </tr>
+              </thead>
+              <tbody>
+                <tr><td class="border border-slate-300 px-2 py-1">Behavior cloning (BC)</td><td class="border border-slate-300 px-2 py-1 text-center">86.2</td></tr>
+                <tr><td class="border border-slate-300 px-2 py-1">Diffusion Policy (DP)</td><td class="border border-slate-300 px-2 py-1 text-center">25.2</td></tr>
+                <tr><td class="border border-slate-300 px-2 py-1">BaseVLA</td><td class="border border-slate-300 px-2 py-1 text-center">71.5</td></tr>
+                <tr><td class="border border-slate-300 px-2 py-1">RoboFish-VLA (No Enh)</td><td class="border border-slate-300 px-2 py-1 text-center">80.7</td></tr>
+                <tr><td class="border border-slate-300 px-2 py-1">RoboFish-VLA (Hist100)</td><td class="border border-slate-300 px-2 py-1 text-center">81.6</td></tr>
+                <tr class="bg-blue-50 font-bold"><td class="border border-slate-300 px-2 py-1">RoboFish-VLA (Proposed)</td><td class="border border-slate-300 px-2 py-1 text-center">86.0</td></tr>
+              </tbody>
+            </table>
+            <p>Notably, although Behavior Cloning achieved high offline test accuracy (86.2%), it formulates the problem as a straightforward image-to-action classification task over short visual sequences and lacks true task-level generalization in closed-loop deployment.</p>
+            <h3 class="text-[11px] font-bold italic pt-1">B. Experimental Setup</h3>
+            <p>Real-world experiments were conducted in a controlled indoor water pool measuring <strong>4 × 5 × 2 m</strong> (Fig. 3). A narrow gate was constructed using opaque waterproof fabric, with a yellow ball and a red ball placed downstream as target objects.</p>
+          </div>
+        `,
+        translatedHtml: `
+          <div class="academic-two-col text-[11.5px] leading-[1.62] text-slate-800 space-y-2.5 translated-doc">
+            <div class="bg-blue-50/60 border border-blue-200 rounded p-2 mb-2 text-center font-serif text-[11.5px] text-slate-900">
+              <em>L</em><sub>action</sub> = −∑<sub>i=1</sub><sup>n2</sup> log <em>p</em>(<em>a</em><sub>i</sub><sup>*</sup> | <em>Z</em><sub>t</sub>) &nbsp;&nbsp;(5)
+            </div>
+            <p class="translated-para" contenteditable="true">我们采用 <strong>Jetson Orin NX</strong>（16GB 显存，100 TOPS，25W 功耗）进行机载边缘推理部署，在计算性能与能耗效率之间取得了良好平衡；模型训练则在 RTX 6000 Ada GPU 服务器上完成。</p>
+            <h2 class="text-[12.5px] font-bold text-center tracking-wide pt-1 pb-1">四、 实验</h2>
+            <h3 class="text-[11.5px] font-bold">A. 基线方法与离线评估</h3>
+            <p class="translated-para" contenteditable="true">我们在 11K 训练样本上对所有模型训练 20 个 epoch，并在 2K 测试集上对比不同基线及消融变体的离线动作预测准确率：</p>
+            <table class="w-full border-collapse border border-slate-300 text-[10.5px] my-2 font-sans">
+              <caption class="font-bold text-slate-800 mb-1">表 I：不同方法的离线动作预测准确率对比</caption>
+              <thead>
+                <tr class="bg-slate-100">
+                  <th class="border border-slate-300 px-2 py-1 text-left">模型名称</th>
+                  <th class="border border-slate-300 px-2 py-1 text-center">准确率 Acc (%) ↑</th>
+                </tr>
+              </thead>
+              <tbody>
+                <tr><td class="border border-slate-300 px-2 py-1">Behavior Cloning (BC 行为克隆)</td><td class="border border-slate-300 px-2 py-1 text-center">86.2</td></tr>
+                <tr><td class="border border-slate-300 px-2 py-1">Diffusion Policy (DP 扩散策略)</td><td class="border border-slate-300 px-2 py-1 text-center">25.2</td></tr>
+                <tr><td class="border border-slate-300 px-2 py-1">BaseVLA (无历史状态反馈)</td><td class="border border-slate-300 px-2 py-1 text-center">71.5</td></tr>
+                <tr><td class="border border-slate-300 px-2 py-1">RoboFish-VLA (No Enh 无图像增强)</td><td class="border border-slate-300 px-2 py-1 text-center">80.7</td></tr>
+                <tr><td class="border border-slate-300 px-2 py-1">RoboFish-VLA (Hist100 100秒历史)</td><td class="border border-slate-300 px-2 py-1 text-center">81.6</td></tr>
+                <tr class="bg-blue-50 font-bold text-blue-900"><td class="border border-slate-300 px-2 py-1">RoboFish-VLA (Proposed 完整模型)</td><td class="border border-slate-300 px-2 py-1 text-center">86.0</td></tr>
+              </tbody>
+            </table>
+            <p class="translated-para" contenteditable="true">值得注意的是，尽管行为克隆（BC）取得了较高的离线测试准确率（86.2%），但由于它将问题简化为短视觉序列的直接图像分类任务，缺乏对控制逻辑的深层理解，在真实闭环部署中难以泛化。</p>
+            <h3 class="text-[11.5px] font-bold pt-1">B. 实验设置</h3>
+            <p class="translated-para" contenteditable="true">真实水池实验在尺寸为 <strong>4 × 5 × 2 m</strong> 的受控室内水池中进行（图 3）。水池中间使用不透明防水布搭建了一道<strong>窄门</strong>，机器鱼从左侧出发，穿过窄门后可观测到下游放置的<strong>黄球</strong>和<strong>红球</strong>两个目标物。</p>
+          </div>
+        `
+      },
+      {
+        pageNum: 6,
+        sectionTitle: "窄门穿行与多阶段目标追踪实验 (IV. Experiment - C & D)",
+        originalHtml: `
+          <div class="academic-two-col text-[11px] leading-[1.52] text-slate-800 space-y-2.5 text-justify">
+            <table class="w-full border-collapse border border-slate-300 text-[10px] mb-2">
+              <caption class="font-bold text-slate-800 mb-1">TABLE II: PERFORMANCE ON NARROW-GATE NAVIGATION</caption>
+              <thead>
+                <tr class="bg-slate-100">
+                  <th class="border border-slate-300 px-2 py-1 text-left">Model</th>
+                  <th class="border border-slate-300 px-2 py-1 text-center">SR (%)</th>
+                  <th class="border border-slate-300 px-2 py-1 text-center">Success Poses (SP)</th>
+                </tr>
+              </thead>
+              <tbody>
+                <tr><td class="border border-slate-300 px-2 py-1">BaseVLA</td><td class="border border-slate-300 px-2 py-1 text-center">0</td><td class="border border-slate-300 px-2 py-1 text-center">(3)</td></tr>
+                <tr><td class="border border-slate-300 px-2 py-1">BC</td><td class="border border-slate-300 px-2 py-1 text-center">10</td><td class="border border-slate-300 px-2 py-1 text-center">(1, 3)</td></tr>
+                <tr class="bg-blue-50 font-bold"><td class="border border-slate-300 px-2 py-1">RoboFish-VLA</td><td class="border border-slate-300 px-2 py-1 text-center">90</td><td class="border border-slate-300 px-2 py-1 text-center">(1, 2, 3, 4, 5)</td></tr>
+              </tbody>
+            </table>
+            <h3 class="text-[11px] font-bold italic">C. Comparison on Navigation Task</h3>
+            <p>As shown in Table II, RoboFish-VLA achieves a <strong>90%</strong> success rate (SR) and successfully traverses the narrow gate from all 5 initial poses (Fig. 4). Although BaseVLA achieves moderate offline accuracy, it fails in closed-loop deployment (0% SR) because body oscillation and visual jitter cause short-term errors that accumulate without historical yaw/action feedback.</p>
+            <p>Moreover, when the robot initially moves in an incorrect direction due to partial camera occlusion by a waterproof curtain (Fig. 5), RoboFish-VLA autonomously corrects its course (Turn Left → Keep turning → Correct navigation), whereas baselines fail under such out-of-distribution conditions.</p>
+            <h3 class="text-[11px] font-bold italic pt-1">D. Multi-stage Task Completion</h3>
+            <p>We further designed a sequential task: <em>"navigate through the narrow gate and then chase the yellow ball"</em> (Fig. 6). RoboFish-VLA demonstrates prompt-conditioned target selection: after passing through the gate, it ignores the visually salient red ball (not target, executes LL to turn away) and approaches the target yellow ball (LF → SS).</p>
+          </div>
+        `,
+        translatedHtml: `
+          <div class="academic-two-col text-[11.5px] leading-[1.62] text-slate-800 space-y-2.5 translated-doc">
+            <table class="w-full border-collapse border border-slate-300 text-[10.5px] mb-2 font-sans">
+              <caption class="font-bold text-slate-800 mb-1">表 II：真实水池窄门穿行导航任务性能对比</caption>
+              <thead>
+                <tr class="bg-slate-100">
+                  <th class="border border-slate-300 px-2 py-1 text-left">模型名称</th>
+                  <th class="border border-slate-300 px-2 py-1 text-center">成功率 SR (%)</th>
+                  <th class="border border-slate-300 px-2 py-1 text-center">成功初始姿态 SP</th>
+                </tr>
+              </thead>
+              <tbody>
+                <tr><td class="border border-slate-300 px-2 py-1">BaseVLA</td><td class="border border-slate-300 px-2 py-1 text-center">0</td><td class="border border-slate-300 px-2 py-1 text-center">(3)</td></tr>
+                <tr><td class="border border-slate-300 px-2 py-1">BC (行为克隆)</td><td class="border border-slate-300 px-2 py-1 text-center">10</td><td class="border border-slate-300 px-2 py-1 text-center">(1, 3)</td></tr>
+                <tr class="bg-blue-50 font-bold text-blue-900"><td class="border border-slate-300 px-2 py-1">RoboFish-VLA (本文方法)</td><td class="border border-slate-300 px-2 py-1 text-center">90</td><td class="border border-slate-300 px-2 py-1 text-center">(1, 2, 3, 4, 5)</td></tr>
+              </tbody>
+            </table>
+            <h3 class="text-[11.5px] font-bold">C. 窄门穿行导航任务对比</h3>
+            <p class="translated-para" contenteditable="true">如表 II 所示，RoboFish-VLA 取得了高达 <strong>90%</strong> 的闭环任务成功率（SR），并成功通过了全部 5 种不同初始位置与朝向的穿门测试（图 4）。尽管 BaseVLA 具备一定的离线预测准确率，但在真实闭环部署中成功率为 0%，因为机器鱼游动时的身体摆动与视角抖动会产生短期误差，缺乏历史偏航角和动作反馈会导致误差不断累积并偏离训练分布。</p>
+            <p class="translated-para" contenteditable="true">此外，当防水帘遮挡导致相机视野受阻、机器鱼初期向错误方向偏航时（图 5），RoboFish-VLA 能够依据历史状态和后续视觉反馈自主修正航向（左转 → 持续转向 → 恢复正确导航），而其他基线模型在此类分布外（OOD）情况下均告失败。</p>
+            <h3 class="text-[11.5px] font-bold pt-1">D. 多阶段任务完成能力</h3>
+            <p class="translated-para" contenteditable="true">我们进一步设计了“<strong>先穿过窄门，再寻找并追逐黄球</strong>”的序列复合任务（图 6）。实验表明，RoboFish-VLA 展现出良好的语言条件目标选择能力：在穿过窄门后，面对视觉上同样显著的非目标红球时，机器鱼能够主动忽略红球并执行左转搜寻（LL），直至检测到目标黄球后才转向接近（LF）并停止（SS）。</p>
+          </div>
+        `
+      },
+      {
+        pageNum: 7,
+        sectionTitle: "结论与参考文献 (V. Conclusions & References)",
+        originalHtml: `
+          <div class="academic-two-col text-[11px] leading-[1.52] text-slate-800 space-y-2.5 text-justify">
+            <h2 class="text-[12px] font-bold text-center tracking-wide pb-1">V. CONCLUSIONS</h2>
+            <p>In this paper, we presented <strong>RoboFish-VLA</strong>, an embedded vision-language-action framework for high-level locomotion primitive prediction on a biomimetic robotic fish. By integrating enhanced egocentric visual observations, language task prompts, and historical yaw/action feedback, RoboFish-VLA connects task-conditioned decision-making with CPG-based rhythmic locomotion control.</p>
+            <p>Real-world pool experiments on narrow-gate navigation and target-conditioned pursuit show that the proposed framework achieves comparable offline action prediction accuracy and improved closed-loop task success compared with conventional imitation-learning baselines. Future work will evaluate the framework under more diverse water conditions, outdoor environments, dynamic obstacles, and depth-varying 3D swimming tasks.</p>
+            <h2 class="text-[12px] font-bold text-center tracking-wide pt-2 pb-1">REFERENCES</h2>
+            <ol class="list-decimal pl-4 text-[9.5px] text-slate-600 space-y-1">
+              <li>M. Sfakiotakis et al., "Review of fish swimming modes for aquatic locomotion," <em>IEEE J. Ocean. Eng.</em>, 1999.</li>
+              <li>R. Wang et al., "Development and motion control of biomimetic underwater robots: A survey," <em>IEEE Trans. SMC</em>, 2022.</li>
+              <li>Y. Ma et al., "A survey on vision-language-action models for embodied AI," <em>arXiv:2405.14093</em>, 2025.</li>
+              <li>A. Brohan et al., "RT-2: Vision-language-action models transfer web knowledge to robotic control," 2023.</li>
+              <li>M. J. Kim et al., "OpenVLA: An open-source vision-language-action model," <em>arXiv:2406.09246</em>, 2024.</li>
+              <li>W. Xu et al., "Nautilus: A large multimodal model for underwater scene understanding," 2025.</li>
+              <li>J. Gu et al., "USIM and U0: A vision-language-action dataset and model for general underwater robots," 2025.</li>
+              <li>T. Zhang et al., "Design and locomotion control of a dactylopteridae-inspired biomimetic underwater vehicle," <em>IEEE T-ASE</em>, 2022.</li>
+            </ol>
+          </div>
+        `,
+        translatedHtml: `
+          <div class="academic-two-col text-[11.5px] leading-[1.62] text-slate-800 space-y-2.5 translated-doc">
+            <h2 class="text-[12.5px] font-bold text-center tracking-wide pb-1">五、 结论</h2>
+            <p class="translated-para" contenteditable="true">本文提出了 <strong>RoboFish-VLA</strong>，一种面向仿生机器鱼高层运动基元预测的嵌入式视觉-语言-动作框架。通过融合增强后的第一人称水下视觉观测、语言任务提示与历史偏航角/动作反馈，RoboFish-VLA 成功将语言条件任务决策与基于 CPG 的节律运动控制相结合。</p>
+            <p class="translated-para" contenteditable="true">真实水池中的窄门穿行与目标追踪实验表明，与传统模仿学习基线相比，该框架在保持优异离线动作预测精度的同时，大幅提升了真实闭环任务的成功率与抗干扰纠错能力。未来的工作将致力于在更多样化的水质条件、户外自然水域、动态障碍物环境以及变深度三维游动任务中进一步验证和拓展该框架。</p>
+            <h2 class="text-[12.5px] font-bold text-center tracking-wide pt-2 pb-1">参考文献（节选）</h2>
+            <ol class="list-decimal pl-4 text-[10px] text-slate-600 space-y-1">
+              <li>M. Sfakiotakis 等，《水生运动中鱼类游动模式综述》，<em>IEEE J. Ocean. Eng.</em>, 1999.</li>
+              <li>R. Wang 等，《仿生水下机器人的发展与运动控制综述》，<em>IEEE Trans. SMC</em>, 2022.</li>
+              <li>Y. Ma 等，《具身智能视觉-语言-动作模型综述》，<em>arXiv:2405.14093</em>, 2025.</li>
+              <li>A. Brohan 等，《RT-2：视觉-语言-动作模型将网络知识迁移至机器人控制》，2023.</li>
+              <li>M. J. Kim 等，《OpenVLA：开源视觉-语言-动作模型》，<em>arXiv:2406.09246</em>, 2024.</li>
+              <li>W. Xu 等，《Nautilus：用于水下场景理解的大型多模态模型》，2025.</li>
+              <li>J. Gu 等，《USIM 与 U0：通用水下机器人的视觉-语言-动作数据集与模型》，2025.</li>
+              <li>T. Zhang 等，《受飞鲂鮄启发的混合推进仿生水下航行器设计与运动控制》，<em>IEEE T-ASE</em>, 2022.</li>
+            </ol>
+          </div>
+        `
+      }
+    ];
+
+    // =========================================================================
+    // 4. Multi-Engine Resilient Translation Pipeline (100% Out-of-the-Box)
+    // =========================================================================
+    async function translateTextSegment(text, sourceLang, targetLang) {
+      const cleanText = text.trim();
+      if (!cleanText) return "";
+
+      // If Custom LLM mode is configured, try it first
+      if (state.engineConfig.mode === 'custom-llm') {
+        try {
+          return await callCustomLLMEngine(cleanText, targetLang);
+        } catch (err) {
+          console.warn("Custom LLM engine error:", err);
+          if (!state.engineConfig.fallbackToBuiltin) {
+            throw err;
+          }
+          // Otherwise silently fallback to built-in resilient engines
+        }
+      }
+
+      // Engine 1: Google GTX Public Neural Translation Endpoint (No API key required, CORS-friendly)
+      try {
+        const gtxResult = await callGoogleGTXEngine(cleanText, sourceLang, targetLang);
+        if (gtxResult) return gtxResult;
+      } catch (err1) {
+        console.warn("Engine 1 (Google GTX) failed, falling back to MyMemory:", err1);
+      }
+
+      // Engine 2: MyMemory Free Public Translation API Fallback
+      try {
+        const mmResult = await callMyMemoryEngine(cleanText, sourceLang, targetLang);
+        if (mmResult) return mmResult;
+      } catch (err2) {
+        console.warn("Engine 2 (MyMemory) failed:", err2);
+        throw new Error("所有内置翻译通道均响应超时，请检查网络连接或前往「引擎设置」配置接口");
+      }
+
+      return cleanText;
+    }
+
+    async function callGoogleGTXEngine(text, sourceLang, targetLang) {
+      const sl = sourceLang || 'auto';
+      const tl = targetLang || 'zh-CN';
+      const url = `https://translate.googleapis.com/translate_a/single?client=gtx&sl=${encodeURIComponent(sl)}&tl=${encodeURIComponent(tl)}&dt=t&q=${encodeURIComponent(text)}`;
+
+      const controller = new AbortController();
+      const timeoutId = setTimeout(() => controller.abort(), 12000);
+
+      try {
+        const res = await fetch(url, { signal: controller.signal });
+        clearTimeout(timeoutId);
+        if (!res.ok) throw new Error(`Google GTX HTTP ${res.status}`);
+        const data = await res.json();
+        if (Array.isArray(data) && Array.isArray(data[0])) {
+          return data[0].map(item => (item && item[0] ? item[0] : '')).join('');
+        }
+        throw new Error("Unexpected GTX format");
+      } finally {
+        clearTimeout(timeoutId);
+      }
+    }
+
+    async function callMyMemoryEngine(text, sourceLang, targetLang) {
+      const sl = (!sourceLang || sourceLang === 'auto') ? 'en' : sourceLang;
+      const tl = targetLang || 'zh-CN';
+      // MyMemory works best with chunks <= 500 chars
+      const subChunks = splitIntoMaxChars(text, 480);
+      const results = [];
+
+      for (const chunk of subChunks) {
+        const url = `https://api.mymemory.translated.net/get?q=${encodeURIComponent(chunk)}&langpair=${encodeURIComponent(sl)}|${encodeURIComponent(tl)}`;
+        const res = await fetch(url);
+        if (!res.ok) throw new Error(`MyMemory HTTP ${res.status}`);
+        const data = await res.json();
+        if (data?.responseData?.translatedText) {
+          results.push(data.responseData.translatedText);
+        } else {
+          throw new Error("MyMemory empty response");
+        }
+      }
+      return results.join('');
+    }
+
+    async function callCustomLLMEngine(text, targetLang) {
+      const cfg = state.engineConfig;
+      const langNames = {
+        'zh-CN': 'Simplified Chinese (简体中文)',
+        'zh-TW': 'Traditional Chinese (繁體中文)',
+        'en': 'English',
+        'ja': 'Japanese (日本語)'
+      };
+      const targetName = langNames[targetLang] || targetLang;
+      const sysPrompt = `You are a professional academic translator. Translate the given paragraph accurately and fluently into ${targetName}. Keep technical terms, equations, and citations accurate. Output ONLY the translated text without explanations.`;
+
+      if (cfg.providerType === 'gemini') {
+        const base = cfg.baseUrl.replace(/\/+$/, '') || 'https://generativelanguage.googleapis.com/v1beta';
+        const url = `${base}/models/${encodeURIComponent(cfg.model)}:generateContent?key=${encodeURIComponent(cfg.apiKey)}`;
+        const res = await fetch(url, {
+          method: 'POST',
+          headers: { 'Content-Type': 'application/json' },
+          body: JSON.stringify({
+            contents: [{ parts: [{ text }] }],
+            systemInstruction: { parts: [{ text: sysPrompt }] }
+          })
+        });
+        if (!res.ok) throw new Error(`Gemini HTTP ${res.status}`);
+        const data = await res.json();
+        const out = data?.candidates?.[0]?.content?.parts?.[0]?.text;
+        if (!out) throw new Error("Gemini empty output");
+        return out.trim();
+      } else {
+        // OpenAI-compatible (OpenAI, DeepSeek, Ollama, SiliconFlow, etc.)
+        const base = cfg.baseUrl.replace(/\/+$/, '');
+        const url = `${base}/chat/completions`;
+        const headers = { 'Content-Type': 'application/json' };
+        if (cfg.apiKey) headers['Authorization'] = `Bearer ${cfg.apiKey}`;
+
+        const res = await fetch(url, {
+          method: 'POST',
+          headers,
+          body: JSON.stringify({
+            model: cfg.model,
+            messages: [
+              { role: 'system', content: sysPrompt },
+              { role: 'user', content: text }
+            ],
+            temperature: 0.2
+          })
+        });
+        if (!res.ok) throw new Error(`LLM API HTTP ${res.status}`);
+        const data = await res.json();
+        const out = data?.choices?.[0]?.message?.content;
+        if (!out) throw new Error("LLM empty output");
+        return out.trim();
+      }
+    }
+
+    function splitIntoMaxChars(text, maxLen) {
+      if (text.length <= maxLen) return [text];
+      const sentences = text.match(/[^.!?。！？]+[.!?。！？]*\s*/g) || [text];
+      const chunks = [];
+      let current = '';
+      for (const s of sentences) {
+        if ((current + s).length > maxLen && current) {
+          chunks.push(current.trim());
+          current = s;
+        } else {
+          current += s;
+        }
+      }
+      if (current.trim()) chunks.push(current.trim());
+      return chunks;
+    }
+
+    // =========================================================================
+    // 5. Smart Two-Column Academic PDF Text Extraction (PDF.js)
+    // =========================================================================
+    function extractAcademicParagraphs(textContent, viewportWidth) {
+      const items = (textContent.items || [])
+        .filter(it => it.str && it.str.trim().length > 0)
+        .map(it => {
+          const tx = it.transform || [1, 0, 0, 1, 0, 0];
+          const x = tx[4];
+          const y = tx[5];
+          const w = it.width || (it.str.length * 5);
+          const h = Math.abs(tx[3]) || it.height || 10;
+          return { str: it.str, x, y, w, h, right: x + w };
+        });
+
+      if (items.length === 0) return [];
+
+      // Filter out vertical arXiv/IEEE watermark text on extreme left/right margins
+      const filtered = items.filter(it => it.x > viewportWidth * 0.04 && it.x < viewportWidth * 0.96);
+      const workingItems = filtered.length > 5 ? filtered : items;
+
+      // Detect whether this page has a two-column layout
+      const midX = viewportWidth * 0.5;
+      let leftCount = 0;
+      let rightCount = 0;
+      for (const it of workingItems) {
+        if (it.w < viewportWidth * 0.45) {
+          if (it.right < midX + 12) leftCount++;
+          else if (it.x > midX - 12) rightCount++;
+        }
+      }
+      const isTwoColumn = leftCount >= 12 && rightCount >= 12;
+
+      if (!isTwoColumn) {
+        return groupItemsIntoParagraphs(workingItems);
+      }
+
+      // Separate full-width spanning headers/titles (e.g., paper title, authors) from left/right columns
+      const headerItems = [];
+      const leftColItems = [];
+      const rightColItems = [];
+
+      // Find top Y threshold where two-column body begins
+      const topLeftY = Math.max(...workingItems.filter(it => it.right < midX + 10 && it.w < viewportWidth * 0.45).map(it => it.y));
+
+      for (const it of workingItems) {
+        const spansCenter = it.x < midX - 15 && it.right > midX + 15;
+        if (spansCenter && it.y >= topLeftY - 12) {
+          headerItems.push(it);
+        } else if (it.x + it.w * 0.35 < midX) {
+          leftColItems.push(it);
+        } else {
+          rightColItems.push(it);
+        }
+      }
+
+      const headerParas = groupItemsIntoParagraphs(headerItems);
+      const leftParas = groupItemsIntoParagraphs(leftColItems);
+      const rightParas = groupItemsIntoParagraphs(rightColItems);
+
+      return [...headerParas, ...leftParas, ...rightParas];
+    }
+
+    function groupItemsIntoParagraphs(items) {
+      if (!items.length) return [];
+
+      // Sort top-to-bottom (descending Y in PDF coords), then left-to-right (ascending X)
+      const sorted = [...items].sort((a, b) => {
+        if (Math.abs(b.y - a.y) > 4.5) return b.y - a.y;
+        return a.x - b.x;
+      });
+
+      // Group items into visual lines
+      const lines = [];
+      let currentLine = [sorted[0]];
+      for (let i = 1; i < sorted.length; i++) {
+        const prev = currentLine[0];
+        const curr = sorted[i];
+        if (Math.abs(curr.y - prev.y) <= Math.max(4.5, prev.h * 0.45)) {
+          currentLine.push(curr);
+        } else {
+          lines.push(finalizeLine(currentLine));
+          currentLine = [curr];
+        }
+      }
+      lines.push(finalizeLine(currentLine));
+
+      // Merge visual lines into coherent paragraphs
+      const paragraphs = [];
+      let paraText = '';
+      let prevLine = null;
+
+      for (const line of lines) {
+        if (!line.text) continue;
+        if (!prevLine) {
+          paraText = line.text;
+          prevLine = line;
+          continue;
+        }
+
+        const verticalGap = prevLine.y - line.y;
+        const avgHeight = Math.max(9, (prevLine.h + line.h) / 2);
+        const isHeading = /^(Abstract|I\.|II\.|III\.|IV\.|V\.|VI\.|[A-Z]\.\s+[A-Z]|TABLE\s+[I|V|X]+|Fig\.\s*\d+|REFERENCES|ACKNOWLEDGMENT)/i.test(line.text);
+        const prevEndedSentence = /[.!?。！？:：]$/.test(prevLine.text);
+        const isNewIndent = line.x - prevLine.x > 10 && prevEndedSentence;
+
+        if (verticalGap > avgHeight * 1.65 || isHeading || isNewIndent || (paraText.length > 650 && prevEndedSentence)) {
+          paragraphs.push(paraText.trim());
+          paraText = line.text;
+        } else {
+          // De-hyphenate line-break words (e.g., "under-\nwater" -> "underwater")
+          if (paraText.endsWith('-') && !paraText.endsWith('--')) {
+            paraText = paraText.slice(0, -1) + line.text;
+          } else {
+            paraText += ' ' + line.text;
+          }
+        }
+        prevLine = line;
+      }
+      if (paraText.trim()) paragraphs.push(paraText.trim());
+
+      // Keep chunks safely under 1200 chars for fast parallel translation
+      const finalChunks = [];
+      for (const p of paragraphs) {
+        if (p.length <= 1150) {
+          finalChunks.push(p);
+        } else {
+          finalChunks.push(...splitIntoMaxChars(p, 1100));
+        }
+      }
+      return finalChunks;
+    }
+
+    function finalizeLine(lineItems) {
+      lineItems.sort((a, b) => a.x - b.x);
+      let text = '';
+      let lastRight = null;
+      for (const it of lineItems) {
+        if (lastRight !== null && it.x - lastRight > Math.max(2.5, it.h * 0.22)) {
+          text += ' ';
+        }
+        text += it.str;
+        lastRight = it.right;
+      }
+      return {
+        text: text.replace(/\s+/g, ' ').trim(),
+        x: lineItems[0].x,
+        y: lineItems[0].y,
+        h: lineItems[0].h
+      };
+    }
+
+    // =========================================================================
+    // 6. Workspace Initialization, Demo & Local PDF Loading
+    // =========================================================================
+    function initApp() {
+      lucide.createIcons();
+      loadSavedSettings();
+      loadDemoDocument();
+      setupScrollSync();
+      setupResizer();
+      setupTextSelectionPopover();
+      setupFileUploadAndDrop();
+    }
+
+    function loadDemoDocument() {
+      state.isDemo = true;
+      state.pdfDoc = null;
+      state.fileName = 'RoboFish-VLA_An_Underwater_Vision-Language-Action_Model_for_Robotic_Fish_Intelligent_Swimming.pdf';
+      state.totalPages = DEMO_PAGES.length;
+      state.currentPage = 1;
+      state.pagesData = DEMO_PAGES.map(p => ({
+        pageNum: p.pageNum,
+        sectionTitle: p.sectionTitle,
+        paragraphs: [stripHtml(p.originalHtml)],
+        originalText: stripHtml(p.originalHtml),
+        originalHtml: p.originalHtml,
+        translatedHtml: p.translatedHtml,
+        status: 'done'
+      }));
+
+      document.getElementById('doc-title-display').textContent = state.fileName;
+      document.getElementById('demo-badge').classList.remove('hidden');
+      document.getElementById('btn-load-demo').classList.add('hidden');
+      document.getElementById('btn-load-demo').classList.remove('flex');
+      document.getElementById('total-pages-display').textContent = state.totalPages;
+      document.getElementById('sidebar-page-count').textContent = `${state.totalPages} 页`;
+      document.getElementById('page-input').max = state.totalPages;
+      document.getElementById('page-input').value = 1;
+      updateStatusPill('全文对照就绪 (7/7 页)', 'emerald');
+
+      renderThumbnails();
+      renderDemoPages();
+    }
+
+    function renderThumbnails() {
+      const list = document.getElementById('thumbnail-list');
+      list.innerHTML = '';
+      state.pagesData.forEach((page) => {
+        const isActive = page.pageNum === state.currentPage;
+        const statusDot = page.status === 'done'
+          ? '<span class="w-2 h-2 rounded-full bg-emerald-500 shrink-0" title="已完成翻译"></span>'
+          : page.status === 'translating'
+          ? '<span class="w-2 h-2 rounded-full bg-blue-500 animate-ping shrink-0" title="正在翻译"></span>'
+          : '<span class="w-2 h-2 rounded-full bg-slate-300 shrink-0" title="待翻译"></span>';
+
+        const card = document.createElement('button');
+        card.id = `thumb-${page.pageNum}`;
+        card.onclick = () => jumpToPage(page.pageNum);
+        card.className = `w-full text-left p-2.5 rounded-lg border transition flex flex-col gap-1 ${
+          isActive
+            ? 'bg-blue-50/95 border-blue-400 shadow-2xs'
+            : 'bg-white border-slate-200 hover:border-blue-300 hover:bg-slate-50'
+        }`;
+        card.innerHTML = `
+          <div class="flex items-center justify-between w-full text-[11px] font-semibold ${isActive ? 'text-blue-700' : 'text-slate-700'}">
+            <span>第 ${page.pageNum} 页</span>
+            ${statusDot}
+          </div>
+          <div class="text-[10px] text-slate-500 line-clamp-2 leading-snug">
+            ${escapeHtml(page.sectionTitle || `Page ${page.pageNum} 内容预览`)}
+          </div>
+        `;
+        list.appendChild(card);
+      });
+    }
+
+    function renderDemoPages() {
+      const origContainer = document.getElementById('original-pages-container');
+      const transContainer = document.getElementById('translated-pages-container');
+      origContainer.innerHTML = '';
+      transContainer.innerHTML = '';
+
+      const baseWidth = Math.round(620 * state.zoom);
+
+      state.pagesData.forEach((page) => {
+        const origSheet = document.createElement('div');
+        origSheet.id = `orig-page-${page.pageNum}`;
+        origSheet.className = 'paper-sheet p-8 sm:p-10 flex flex-col justify-between';
+        origSheet.style.width = `${baseWidth}px`;
+        origSheet.style.maxWidth = '100%';
+        origSheet.style.minHeight = `${Math.round(baseWidth * 1.414)}px`;
+        origSheet.innerHTML = `
+          <div>${page.originalHtml}</div>
+          <div class="mt-6 pt-2 border-t border-slate-200 flex justify-between text-[10px] text-slate-400">
+            <span>Original PDF · IEEE CASE 2026</span>
+            <span>Page ${page.pageNum} of ${state.totalPages}</span>
+          </div>
+        `;
+        origContainer.appendChild(origSheet);
+
+        const transSheet = document.createElement('div');
+        transSheet.id = `trans-page-${page.pageNum}`;
+        transSheet.className = 'paper-sheet p-8 sm:p-10 flex flex-col justify-between';
+        transSheet.style.width = `${baseWidth}px`;
+        transSheet.style.maxWidth = '100%';
+        transSheet.style.minHeight = `${Math.round(baseWidth * 1.414)}px`;
+        transSheet.innerHTML = `
+          <div id="trans-body-${page.pageNum}">${page.translatedHtml}</div>
+          <div class="mt-6 pt-2 border-t border-slate-200 flex justify-between items-center text-[10px] text-slate-400">
+            <span>双语对照译文（点击任意段落可直接微调编辑）</span>
+            <span>第 ${page.pageNum} 页 / 共 ${state.totalPages} 页</span>
+          </div>
+        `;
+        transContainer.appendChild(transSheet);
+      });
+    }
+
+    // =========================================================================
+    // 7. File Upload, Drag-and-Drop & PDF.js High-DPI Rendering
+    // =========================================================================
+    function setupFileUploadAndDrop() {
+      const input = document.getElementById('pdf-upload-input');
+      input.addEventListener('change', async (e) => {
+        const file = e.target.files?.[0];
+        if (!file) return;
+        await handleLocalPDFFile(file);
+        input.value = '';
+      });
+
+      const dropOverlay = document.getElementById('drop-overlay');
+      let dragCounter = 0;
+
+      window.addEventListener('dragenter', (e) => {
+        e.preventDefault();
+        dragCounter++;
+        dropOverlay.classList.remove('hidden');
+      });
+
+      window.addEventListener('dragleave', (e) => {
+        e.preventDefault();
+        dragCounter--;
+        if (dragCounter <= 0) {
+          dragCounter = 0;
+          dropOverlay.classList.add('hidden');
+        }
+      });
+
+      window.addEventListener('dragover', (e) => {
+        e.preventDefault();
+      });
+
+      window.addEventListener('drop', async (e) => {
+        e.preventDefault();
+        dragCounter = 0;
+        dropOverlay.classList.add('hidden');
+        const file = e.dataTransfer?.files?.[0];
+        if (file && (file.type === 'application/pdf' || file.name.toLowerCase().endsWith('.pdf'))) {
+          await handleLocalPDFFile(file);
+        } else if (file) {
+          showToast('请拖入有效的 .pdf 格式文件', 'error');
+        }
+      });
+    }
+
+    async function handleLocalPDFFile(file) {
+      if (!window.pdfjsLib) {
+        showToast('PDF 渲染引擎尚未加载完成，请稍后重试', 'error');
+        return;
+      }
+
+      try {
+        showToast(`正在解析 ${file.name}...`, 'info');
+        const arrayBuffer = await file.arrayBuffer();
+        const loadingTask = pdfjsLib.getDocument({ data: arrayBuffer });
+        const pdfDoc = await loadingTask.promise;
+
+        state.isDemo = false;
+        state.pdfDoc = pdfDoc;
+        state.fileName = file.name;
+        state.totalPages = pdfDoc.numPages;
+        state.currentPage = 1;
+        state.pagesData = [];
+
+        document.getElementById('doc-title-display').textContent = file.name;
+        document.getElementById('doc-title-display').title = file.name;
+        document.getElementById('demo-badge').classList.add('hidden');
+        document.getElementById('btn-load-demo').classList.remove('hidden');
+        document.getElementById('btn-load-demo').classList.add('flex');
+        document.getElementById('total-pages-display').textContent = state.totalPages;
+        document.getElementById('sidebar-page-count').textContent = `${state.totalPages} 页`;
+        document.getElementById('page-input').max = state.totalPages;
+        document.getElementById('page-input').value = 1;
+
+        for (let i = 1; i <= pdfDoc.numPages; i++) {
+          const page = await pdfDoc.getPage(i);
+          const unscaledViewport = page.getViewport({ scale: 1 });
+          const textContent = await page.getTextContent();
+          const paragraphs = extractAcademicParagraphs(textContent, unscaledViewport.width);
+          const fullText = paragraphs.join('\n\n');
+
+          state.pagesData.push({
+            pageNum: i,
+            sectionTitle: (paragraphs[0] || `第 ${i} 页`).slice(0, 44),
+            paragraphs,
+            originalText: fullText,
+            originalHtml: '',
+            translatedHtml: '',
+            status: 'pending'
+          });
+        }
+
+        renderThumbnails();
+        await renderUploadedPDFPages();
+        updateStatusPill(`已加载 ${state.totalPages} 页 · 正在自动翻译第 1 页...`, 'blue');
+
+        // Automatically translate page 1 immediately upon loading
+        await translatePageByNumber(1);
+      } catch (err) {
+        console.error(err);
+        showToast('PDF 解析失败，请确认文件未加密且格式正确', 'error');
+      }
+    }
+
+    async function renderUploadedPDFPages() {
+      const origContainer = document.getElementById('original-pages-container');
+      const transContainer = document.getElementById('translated-pages-container');
+      origContainer.innerHTML = '';
+      transContainer.innerHTML = '';
+
+      const baseWidth = Math.round(620 * state.zoom);
+
+      for (const pageInfo of state.pagesData) {
+        const page = await state.pdfDoc.getPage(pageInfo.pageNum);
+        const unscaledViewport = page.getViewport({ scale: 1 });
+        const scale = baseWidth / unscaledViewport.width;
+        const viewport = page.getViewport({ scale });
+        const outputScale = window.devicePixelRatio || 1;
+
+        // Left High-DPI Canvas Sheet
+        const origSheet = document.createElement('div');
+        origSheet.id = `orig-page-${pageInfo.pageNum}`;
+        origSheet.className = 'paper-sheet overflow-hidden';
+        origSheet.style.width = `${Math.round(viewport.width)}px`;
+        origSheet.style.height = `${Math.round(viewport.height)}px`;
+
+        const canvas = document.createElement('canvas');
+        canvas.width = Math.floor(viewport.width * outputScale);
+        canvas.height = Math.floor(viewport.height * outputScale);
+        canvas.style.width = `${Math.round(viewport.width)}px`;
+        canvas.style.height = `${Math.round(viewport.height)}px`;
+        origSheet.appendChild(canvas);
+
+        // Selectable Text Layer
+        const textLayerDiv = document.createElement('div');
+        textLayerDiv.className = 'textLayer';
+        textLayerDiv.style.width = `${Math.round(viewport.width)}px`;
+        textLayerDiv.style.height = `${Math.round(viewport.height)}px`;
+        origSheet.appendChild(textLayerDiv);
+
+        origContainer.appendChild(origSheet);
+
+        const ctx = canvas.getContext('2d');
+        ctx.scale(outputScale, outputScale);
+        await page.render({ canvasContext: ctx, viewport }).promise;
+
+        const textContent = await page.getTextContent();
+        pdfjsLib.renderTextLayer({
+          textContentSource: textContent,
+          container: textLayerDiv,
+          viewport: viewport,
+          textDivs: []
+        });
+
+        // Right Translated Sheet
+        const transSheet = document.createElement('div');
+        transSheet.id = `trans-page-${pageInfo.pageNum}`;
+        transSheet.className = 'paper-sheet p-7 sm:p-9 flex flex-col justify-between';
+        transSheet.style.width = `${Math.round(viewport.width)}px`;
+        transSheet.style.minHeight = `${Math.round(viewport.height)}px`;
+
+        const bodyHtml = pageInfo.status === 'done'
+          ? pageInfo.translatedHtml
+          : getPendingPagePlaceholder(pageInfo.pageNum);
+
+        transSheet.innerHTML = `
+          <div id="trans-body-${pageInfo.pageNum}" class="flex-1">${bodyHtml}</div>
+          <div class="mt-6 pt-2 border-t border-slate-200 flex justify-between items-center text-[10px] text-slate-400">
+            <span>双语对照译文（悬停段落可重译 · 点击可直接编辑）</span>
+            <span>第 ${pageInfo.pageNum} 页 / 共 ${state.totalPages} 页</span>
+          </div>
+        `;
+        transContainer.appendChild(transSheet);
+      }
+      lucide.createIcons();
+    }
+
+    function getPendingPagePlaceholder(pageNum) {
+      return `
+        <div class="h-full min-h-[380px] flex flex-col items-center justify-center text-center p-6 border-2 border-dashed border-slate-200 rounded-xl bg-slate-50/60">
+          <div class="w-11 h-11 rounded-full bg-blue-50 text-blue-600 flex items-center justify-center mb-3">
+            <i data-lucide="languages" class="w-5 h-5"></i>
+          </div>
+          <h3 class="text-sm font-bold text-slate-800 mb-1">第 ${pageNum} 页尚未翻译</h3>
+          <p class="text-xs text-slate-500 max-w-xs mb-4">已自动识别双栏学术排版顺序，点击下方按钮立即生成对照译文。</p>
+          <button onclick="translatePageByNumber(${pageNum})" class="px-4 py-2 rounded-lg bg-blue-600 hover:bg-blue-700 text-white text-xs font-medium shadow-2xs flex items-center gap-1.5 transition">
+            <i data-lucide="sparkles" class="w-3.5 h-3.5"></i>
+            <span>立即翻译第 ${pageNum} 页</span>
+          </button>
+        </div>
+      `;
+    }
+
+    // =========================================================================
+    // 8. Progressive Concurrent Page Translation (Concurrency = 3)
+    // =========================================================================
+    async function translateCurrentPage() {
+      await translatePageByNumber(state.currentPage);
+    }
+
+    async function translatePageByNumber(pageNum) {
+      const pageObj = state.pagesData.find(p => p.pageNum === pageNum);
+      if (!pageObj) return;
+
+      const sourceLang = document.getElementById('source-lang').value;
+      const targetLang = document.getElementById('target-lang').value;
+      const bodyEl = document.getElementById(`trans-body-${pageNum}`);
+
+      pageObj.status = 'translating';
+      renderThumbnails();
+      updateStatusPill(`正在翻译第 ${pageNum}/${state.totalPages} 页...`, 'blue');
+
+      const paragraphs = pageObj.paragraphs || [];
+      if (paragraphs.length === 0 || (paragraphs.length === 1 && paragraphs[0].trim().length < 3)) {
+        pageObj.translatedHtml = `<div class="py-16 text-center text-xs text-slate-400 italic">（本页无可提取文本内容或仅为纯扫描图像）</div>`;
+        pageObj.status = 'done';
+        if (bodyEl) bodyEl.innerHTML = pageObj.translatedHtml;
+        renderThumbnails();
+        return;
+      }
+
+      // Render progressive skeleton placeholders for every paragraph immediately
+      if (bodyEl) {
+        const skeletonsHtml = paragraphs.map((p, idx) => `
+          <div id="p-wrap-${pageNum}-${idx}" class="para-wrapper">
+            <div class="para-actions">
+              <button onclick="retranslateSingleParagraph(${pageNum}, ${idx})" class="px-2 py-0.5 rounded bg-white border border-slate-200 shadow-xs text-[10px] font-medium text-blue-600 hover:bg-blue-50 flex items-center gap-1">
+                <i data-lucide="refresh-cw" class="w-2.5 h-2.5"></i>
+                <span>重译此段</span>
+              </button>
+            </div>
+            <div id="p-content-${pageNum}-${idx}" class="text-[12px] leading-[1.7] text-slate-400 animate-pulse flex items-center gap-1.5">
+              <span class="inline-block w-1.5 h-1.5 rounded-full bg-blue-400"></span>
+              <span>正在翻译第 ${idx + 1}/${paragraphs.length} 段...</span>
+            </div>
+          </div>
+        `).join('');
+        bodyEl.innerHTML = `<div class="translated-doc">${skeletonsHtml}</div>`;
+        lucide.createIcons();
+      }
+
+      // Worker pool with concurrency limit = 3 for smooth real-time progressive rendering
+      const translatedResults = new Array(paragraphs.length).fill('');
+      let nextIndex = 0;
+      let errorCount = 0;
+
+      async function worker() {
+        while (nextIndex < paragraphs.length) {
+          const currentIdx = nextIndex++;
+          const rawPara = paragraphs[currentIdx];
+          const targetEl = document.getElementById(`p-content-${pageNum}-${currentIdx}`);
+
+          try {
+            const translatedText = await translateTextSegment(rawPara, sourceLang, targetLang);
+            translatedResults[currentIdx] = translatedText;
+
+            if (targetEl) {
+              targetEl.className = formatTranslatedParagraphClass(rawPara);
+              targetEl.setAttribute('contenteditable', 'true');
+              targetEl.textContent = translatedText;
+            }
+          } catch (err) {
+            errorCount++;
+            translatedResults[currentIdx] = `[翻译失败] ${rawPara}`;
+            if (targetEl) {
+              targetEl.className = 'text-[11.5px] text-red-600 bg-red-50/70 p-2 rounded border border-red-100';
+              targetEl.innerHTML = `<span>翻译请求超时，请点击右上角「重译此段」重试。</span><div class="text-[10.5px] text-slate-500 mt-1">${escapeHtml(rawPara)}</div>`;
+            }
+          }
+        }
+      }
+
+      const concurrency = Math.min(3, paragraphs.length);
+      await Promise.all(Array.from({ length: concurrency }, () => worker()));
+
+      if (bodyEl) {
+        pageObj.translatedHtml = bodyEl.innerHTML;
+      }
+      pageObj.status = errorCount === paragraphs.length ? 'pending' : 'done';
+      renderThumbnails();
+
+      const doneCount = state.pagesData.filter(p => p.status === 'done').length;
+      if (errorCount === 0) {
+        updateStatusPill(`已完成 ${doneCount}/${state.totalPages} 页对照`, 'emerald');
+      } else {
+        updateStatusPill(`第 ${pageNum} 页部分段落失败 (${errorCount}段)`, 'amber');
+        showToast(`第 ${pageNum} 页有 ${errorCount} 个段落翻译超时，可点击段落右上角单独重译`, 'error');
+      }
+    }
+
+    function formatTranslatedParagraphClass(rawPara) {
+      const isMainHeading = /^(I\.|II\.|III\.|IV\.|V\.|VI\.|REFERENCES|ABSTRACT|INTRODUCTION|METHOD|EXPERIMENT|CONCLUSIONS)/i.test(rawPara) && rawPara.length < 80;
+      const isSubHeading = /^[A-Z]\.\s+[A-Z]/.test(rawPara) && rawPara.length < 90;
+      if (isMainHeading) {
+        return 'translated-para text-[13.5px] font-bold text-slate-900 mt-3 mb-1.5 border-b border-slate-100 pb-1';
+      }
+      if (isSubHeading) {
+        return 'translated-para text-[12.5px] font-bold text-blue-950 mt-2.5 mb-1';
+      }
+      return 'translated-para text-[12px] leading-[1.72] text-slate-800';
+    }
+
+    async function retranslateSingleParagraph(pageNum, paraIdx) {
+      const pageObj = state.pagesData.find(p => p.pageNum === pageNum);
+      if (!pageObj || !pageObj.paragraphs[paraIdx]) return;
+
+      const sourceLang = document.getElementById('source-lang').value;
+      const targetLang = document.getElementById('target-lang').value;
+      const targetEl = document.getElementById(`p-content-${pageNum}-${paraIdx}`);
+      const rawPara = pageObj.paragraphs[paraIdx];
+
+      if (targetEl) {
+        targetEl.className = 'text-[12px] text-blue-600 animate-pulse';
+        targetEl.textContent = '正在重新翻译此段落...';
+      }
+
+      try {
+        const result = await translateTextSegment(rawPara, sourceLang, targetLang);
+        if (targetEl) {
+          targetEl.className = formatTranslatedParagraphClass(rawPara);
+          targetEl.setAttribute('contenteditable', 'true');
+          targetEl.textContent = result;
+        }
+        const bodyEl = document.getElementById(`trans-body-${pageNum}`);
+        if (bodyEl) pageObj.translatedHtml = bodyEl.innerHTML;
+        showToast('段落重译完成', 'success');
+      } catch (err) {
+        if (targetEl) {
+          targetEl.className = 'text-[11.5px] text-red-600';
+          targetEl.textContent = '重译失败，请检查网络连接或切换翻译引擎。';
+        }
+        showToast('重译失败，请稍后重试', 'error');
+      }
+    }
+
+    async function handleTranslateAllClick() {
+      if (state.isBatchTranslating) {
+        state.cancelBatchFlag = true;
+        showToast('正在停止批量翻译...', 'info');
+        return;
+      }
+
+      state.isBatchTranslating = true;
+      state.cancelBatchFlag = false;
+      const btnText = document.getElementById('btn-translate-all-text');
+      const btn = document.getElementById('btn-translate-all');
+      btn.className = 'flex items-center gap-1.5 px-3 py-1.5 rounded-md bg-red-50 hover:bg-red-100 text-red-600 border border-red-200 text-xs font-medium transition';
+
+      for (let i = 1; i <= state.totalPages; i++) {
+        if (state.cancelBatchFlag) break;
+        btnText.textContent = `停止翻译 (${i}/${state.totalPages})`;
+        await translatePageByNumber(i);
+      }
+
+      state.isBatchTranslating = false;
+      btn.className = 'flex items-center gap-1.5 px-3 py-1.5 rounded-md bg-blue-50 hover:bg-blue-100 text-blue-700 border border-blue-200 text-xs font-medium transition';
+      btnText.textContent = '全文翻译';
+
+      if (!state.cancelBatchFlag) {
+        showToast('全文档双语翻译已全部完成！', 'success');
+      } else {
+        showToast('已暂停全文翻译', 'info');
+      }
+    }
+
+    // =========================================================================
+    // 9. Synchronized Scrolling, Zoom, View Modes & Resizer
+    // =========================================================================
+    function setupScrollSync() {
+      const leftPane = document.getElementById('left-pane');
+      const rightPane = document.getElementById('right-pane');
+
+      leftPane.addEventListener('scroll', () => {
+        updateCurrentPageOnScroll(leftPane);
+        if (!state.syncScroll || state.isSyncingLeft) return;
+        state.isSyncingRight = true;
+        const maxLeft = leftPane.scrollHeight - leftPane.clientHeight;
+        const maxRight = rightPane.scrollHeight - rightPane.clientHeight;
+        if (maxLeft > 0 && maxRight > 0) {
+          rightPane.scrollTop = (leftPane.scrollTop / maxLeft) * maxRight;
+        }
+        requestAnimationFrame(() => { state.isSyncingRight = false; });
+      });
+
+      rightPane.addEventListener('scroll', () => {
+        if (!state.syncScroll || state.isSyncingRight) return;
+        state.isSyncingLeft = true;
+        const maxLeft = leftPane.scrollHeight - leftPane.clientHeight;
+        const maxRight = rightPane.scrollHeight - rightPane.clientHeight;
+        if (maxLeft > 0 && maxRight > 0) {
+          leftPane.scrollTop = (rightPane.scrollTop / maxRight) * maxLeft;
+        }
+        requestAnimationFrame(() => { state.isSyncingLeft = false; });
+      });
+    }
+
+    function updateCurrentPageOnScroll(container) {
+      const containerTop = container.getBoundingClientRect().top;
+      let closestPage = 1;
+      let minDist = Infinity;
+
+      for (let i = 1; i <= state.totalPages; i++) {
+        const el = document.getElementById(`orig-page-${i}`);
+        if (!el) continue;
+        const dist = Math.abs(el.getBoundingClientRect().top - containerTop - 40);
+        if (dist < minDist) {
+          minDist = dist;
+          closestPage = i;
+        }
+      }
+
+      if (closestPage !== state.currentPage) {
+        state.currentPage = closestPage;
+        document.getElementById('page-input').value = closestPage;
+        renderThumbnails();
+      }
+    }
+
+    function jumpToPage(pageNum) {
+      const num = Math.max(1, Math.min(state.totalPages, parseInt(pageNum, 10) || 1));
+      state.currentPage = num;
+      document.getElementById('page-input').value = num;
+      renderThumbnails();
+
+      const origEl = document.getElementById(`orig-page-${num}`);
+      const transEl = document.getElementById(`trans-page-${num}`);
+      if (origEl) origEl.scrollIntoView({ behavior: 'smooth', block: 'start' });
+      if (transEl) transEl.scrollIntoView({ behavior: 'smooth', block: 'start' });
+    }
+
+    function prevPage() {
+      if (state.currentPage > 1) jumpToPage(state.currentPage - 1);
+    }
+
+    function nextPage() {
+      if (state.currentPage < state.totalPages) jumpToPage(state.currentPage + 1);
+    }
+
+    async function changeZoom(delta) {
+      state.zoom = Math.max(0.6, Math.min(1.8, Math.round((state.zoom + delta) * 10) / 10));
+      document.getElementById('zoom-display').textContent = `${Math.round(state.zoom * 100)}%`;
+      if (state.isDemo) {
+        renderDemoPages();
+      } else {
+        await renderUploadedPDFPages();
+      }
+    }
+
+    async function fitToWidth() {
+      const leftPane = document.getElementById('left-pane');
+      const availableWidth = leftPane.clientWidth - 48;
+      if (availableWidth > 200) {
+        state.zoom = Math.max(0.6, Math.min(1.6, Math.round((availableWidth / 620) * 10) / 10));
+        document.getElementById('zoom-display').textContent = `${Math.round(state.zoom * 100)}%`;
+        if (state.isDemo) {
+          renderDemoPages();
+        } else {
+          await renderUploadedPDFPages();
+        }
+      }
+    }
+
+    function setViewMode(mode) {
+      state.viewMode = mode;
+      const leftPane = document.getElementById('left-pane');
+      const rightPane = document.getElementById('right-pane');
+      const divider = document.getElementById('divider-handle');
+
+      ['split', 'original', 'translated'].forEach(m => {
+        const btn = document.getElementById(`view-${m}`);
+        if (m === mode) {
+          btn.className = 'flex items-center gap-1 px-2.5 py-1 rounded bg-white text-blue-600 font-semibold shadow-2xs transition';
+        } else {
+          btn.className = 'flex items-center gap-1 px-2.5 py-1 rounded text-slate-600 hover:text-slate-900 font-medium transition';
+        }
+      });
+
+      if (mode === 'split') {
+        leftPane.classList.remove('hidden');
+        rightPane.classList.remove('hidden');
+        divider.classList.remove('hidden');
+        leftPane.style.flex = '1';
+        rightPane.style.flex = '1';
+      } else if (mode === 'original') {
+        leftPane.classList.remove('hidden');
+        rightPane.classList.add('hidden');
+        divider.classList.add('hidden');
+        leftPane.style.flex = '1';
+      } else if (mode === 'translated') {
+        leftPane.classList.add('hidden');
+        rightPane.classList.remove('hidden');
+        divider.classList.add('hidden');
+        rightPane.style.flex = '1';
+      }
+    }
+
+    function toggleSyncScroll() {
+      state.syncScroll = !state.syncScroll;
+      const btn = document.getElementById('btn-sync-scroll');
+      if (state.syncScroll) {
+        btn.className = 'flex items-center gap-1.5 px-2.5 py-1.5 rounded-md bg-blue-50/80 text-blue-700 border border-blue-200 text-xs font-medium transition';
+        showToast('已开启左右面板同步滚动', 'info');
+      } else {
+        btn.className = 'flex items-center gap-1.5 px-2.5 py-1.5 rounded-md bg-slate-50 text-slate-600 border border-slate-200 text-xs font-medium transition';
+        showToast('已关闭同步滚动', 'info');
+      }
+    }
+
+    function toggleSidebar() {
+      state.sidebarOpen = !state.sidebarOpen;
+      document.getElementById('left-sidebar').classList.toggle('hidden', !state.sidebarOpen);
+    }
+
+    function setupResizer() {
+      const divider = document.getElementById('divider-handle');
+      const leftPane = document.getElementById('left-pane');
+      const rightPane = document.getElementById('right-pane');
+      const workspace = document.getElementById('main-workspace');
+      let isDragging = false;
+
+      divider.addEventListener('mousedown', () => {
+        isDragging = true;
+        document.body.style.cursor = 'col-resize';
+      });
+
+      window.addEventListener('mousemove', (e) => {
+        if (!isDragging) return;
+        const rect = workspace.getBoundingClientRect();
+        const sidebarWidth = state.sidebarOpen ? document.getElementById('left-sidebar').offsetWidth : 0;
+        const availableWidth = rect.width - sidebarWidth;
+        const offsetX = e.clientX - rect.left - sidebarWidth;
+        const ratio = Math.max(0.2, Math.min(0.8, offsetX / availableWidth));
+
+        leftPane.style.flex = `${ratio}`;
+        rightPane.style.flex = `${1 - ratio}`;
+      });
+
+      window.addEventListener('mouseup', () => {
+        if (isDragging) {
+          isDragging = false;
+          document.body.style.cursor = '';
+        }
+      });
+    }
+
+    // =========================================================================
+    // 10. Floating Selection Instant Translation Popover
+    // =========================================================================
+    function setupTextSelectionPopover() {
+      const leftPane = document.getElementById('left-pane');
+      const popover = document.getElementById('selection-popover');
+
+      leftPane.addEventListener('mouseup', async (e) => {
+        const selection = window.getSelection();
+        const selectedText = selection ? selection.toString().replace(/\s+/g, ' ').trim() : '';
+        if (!selectedText || selectedText.length < 3 || selectedText.length > 1500) {
+          return;
+        }
+
+        state.lastSelectedText = selectedText;
+        const sourceLang = document.getElementById('source-lang').value;
+        const targetLang = document.getElementById('target-lang').value;
+
+        document.getElementById('popover-source').textContent = selectedText;
+        document.getElementById('popover-result').innerHTML = '<span class="text-blue-600 animate-pulse">正在实时翻译选中内容...</span>';
+
+        const x = Math.min(window.innerWidth - 340, Math.max(16, e.clientX - 100));
+        const y = Math.min(window.innerHeight - 200, e.clientY + 14);
+        popover.style.left = `${x}px`;
+        popover.style.top = `${y}px`;
+        popover.classList.remove('hidden');
+
+        try {
+          const reply = await translateTextSegment(selectedText, sourceLang, targetLang);
+          document.getElementById('popover-result').textContent = reply;
+        } catch (err) {
+          document.getElementById('popover-result').textContent = '划词翻译暂时不可用，请检查网络或切换翻译引擎。';
+        }
+      });
+    }
+
+    function copySelectedSource() {
+      if (!state.lastSelectedText) return;
+      const ta = document.createElement('textarea');
+      ta.value = state.lastSelectedText;
+      document.body.appendChild(ta);
+      ta.select();
+      document.execCommand('copy');
+      ta.remove();
+      showToast('已复制选中原文到剪贴板', 'success');
+    }
+
+    function closeSelectionPopover() {
+      document.getElementById('selection-popover').classList.add('hidden');
+    }
+
+    // =========================================================================
+    // 11. Engine Settings Modal Management
+    // =========================================================================
+    function loadSavedSettings() {
+      try {
+        const raw = localStorage.getItem('doctranslate_engine_cfg');
+        if (raw) {
+          Object.assign(state.engineConfig, JSON.parse(raw));
+          updateEngineBadgeLabel();
+        }
+      } catch (e) {}
+    }
+
+    function openSettingsModal() {
+      const cfg = state.engineConfig;
+      document.querySelectorAll('input[name="engine-mode"]').forEach(r => {
+        r.checked = r.value === cfg.mode;
+      });
+      document.getElementById('llm-provider-type').value = cfg.providerType;
+      document.getElementById('llm-base-url').value = cfg.baseUrl;
+      document.getElementById('llm-api-key').value = cfg.apiKey;
+      document.getElementById('llm-model-name').value = cfg.model;
+      document.getElementById('llm-fallback-builtin').checked = cfg.fallbackToBuiltin;
+      toggleCustomLLMFields();
+      document.getElementById('settings-modal').classList.remove('hidden');
+    }
+
+    function closeSettingsModal() {
+      document.getElementById('settings-modal').classList.add('hidden');
+    }
+
+    function toggleCustomLLMFields() {
+      const selectedMode = document.querySelector('input[name="engine-mode"]:checked')?.value || 'builtin';
+      document.getElementById('custom-llm-fields').classList.toggle('hidden', selectedMode !== 'custom-llm');
+    }
+
+    function applyProviderPreset() {
+      const type = document.getElementById('llm-provider-type').value;
+      if (type === 'gemini') {
+        document.getElementById('llm-base-url').value = 'https://generativelanguage.googleapis.com/v1beta';
+        document.getElementById('llm-model-name').value = 'gemini-2.5-flash';
+      } else {
+        document.getElementById('llm-base-url').value = 'https://api.deepseek.com/v1';
+        document.getElementById('llm-model-name').value = 'deepseek-chat';
+      }
+    }
+
+    function saveEngineSettings() {
+      state.engineConfig.mode = document.querySelector('input[name="engine-mode"]:checked')?.value || 'builtin';
+      state.engineConfig.providerType = document.getElementById('llm-provider-type').value;
+      state.engineConfig.baseUrl = document.getElementById('llm-base-url').value.trim();
+      state.engineConfig.apiKey = document.getElementById('llm-api-key').value.trim();
+      state.engineConfig.model = document.getElementById('llm-model-name').value.trim();
+      state.engineConfig.fallbackToBuiltin = document.getElementById('llm-fallback-builtin').checked;
+
+      try {
+        localStorage.setItem('doctranslate_engine_cfg', JSON.stringify(state.engineConfig));
+      } catch (e) {}
+
+      updateEngineBadgeLabel();
+      closeSettingsModal();
+      showToast('翻译引擎设置已保存并生效', 'success');
+    }
+
+    function updateEngineBadgeLabel() {
+      const label = document.getElementById('active-engine-label');
+      if (state.engineConfig.mode === 'custom-llm') {
+        label.textContent = `自定义大模型 (${state.engineConfig.model || 'LLM'})`;
+      } else {
+        label.textContent = '内置免配置多引擎 (自动容灾)';
+      }
+    }
+
+    // =========================================================================
+    // 12. Export Functions & Utilities
+    // =========================================================================
+    function toggleExportMenu() {
+      document.getElementById('export-dropdown').classList.toggle('hidden');
+    }
+
+    window.addEventListener('click', (e) => {
+      if (!e.target.closest('#btn-export-menu') && !e.target.closest('#export-dropdown')) {
+        document.getElementById('export-dropdown').classList.add('hidden');
+      }
+    });
+
+    function exportMarkdown() {
+      toggleExportMenu();
+      let md = `# ${state.fileName} - 双语对照译文\n\n`;
+      state.pagesData.forEach(p => {
+        const bodyEl = document.getElementById(`trans-body-${p.pageNum}`);
+        const transText = bodyEl ? bodyEl.innerText.replace(/重译此段/g, '').trim() : stripHtml(p.translatedHtml);
+        md += `## 第 ${p.pageNum} 页\n\n### 原文\n${p.originalText}\n\n### 译文\n${transText}\n\n---\n\n`;
+      });
+      downloadBlob(md, `${state.fileName.replace(/\.pdf$/i, '')}_双语对照.md`, 'text/markdown;charset=utf-8');
+      showToast('已导出双语对照 Markdown 文件', 'success');
+    }
+
+    function exportHTML() {
+      toggleExportMenu();
+      let sections = '';
+      state.pagesData.forEach(p => {
+        const bodyEl = document.getElementById(`trans-body-${p.pageNum}`);
+        const clone = bodyEl ? bodyEl.cloneNode(true) : null;
+        if (clone) {
+          clone.querySelectorAll('.para-actions').forEach(el => el.remove());
+        }
+        const htmlContent = clone ? clone.innerHTML : p.translatedHtml;
+        sections += `<section style="max-width:800px;margin:24px auto;padding:36px;background:#fff;border:1px solid #e2e8f0;border-radius:6px;line-height:1.75;color:#1e293b;">${htmlContent}<div style="margin-top:20px;padding-top:8px;border-top:1px solid #e2e8f0;font-size:12px;color:#94a3b8;text-align:right;">第 ${p.pageNum} 页 / 共 ${state.totalPages} 页</div></section>`;
+      });
+      const fullHtml = `<!DOCTYPE html><html lang="zh-CN"><head><meta charset="UTF-8"><title>${escapeHtml(state.fileName)} - 译文</title></head><body style="background:#f1f5f9;font-family:'Noto Sans SC',sans-serif;padding:20px;">${sections}</body></html>`;
+      downloadBlob(fullHtml, `${state.fileName.replace(/\.pdf$/i, '')}_译文.html`, 'text/html;charset=utf-8');
+      showToast('已导出独立 HTML 译文文件', 'success');
+    }
+
+    function downloadBlob(content, filename, mimeType) {
+      const blob = new Blob([content], { type: mimeType });
+      const url = URL.createObjectURL(blob);
+      const a = document.createElement('a');
+      a.href = url;
+      a.download = filename;
+      a.click();
+      URL.revokeObjectURL(url);
+    }
+
+    function stripHtml(html) {
+      const tmp = document.createElement('div');
+      tmp.innerHTML = html;
+      return tmp.textContent || tmp.innerText || '';
+    }
+
+    function escapeHtml(str) {
+      return String(str)
+        .replace(/&/g, '&amp;')
+        .replace(/</g, '&lt;')
+        .replace(/>/g, '&gt;')
+        .replace(/"/g, '&quot;');
+    }
+
+    function updateStatusPill(text, color) {
+      const pill = document.getElementById('translation-status-pill');
+      const label = document.getElementById('translation-status-text');
+      label.textContent = text;
+      const styles = {
+        emerald: 'bg-emerald-50 border-emerald-200 text-emerald-700',
+        blue: 'bg-blue-50 border-blue-200 text-blue-700',
+        amber: 'bg-amber-50 border-amber-200 text-amber-700'
+      };
+      pill.className = `hidden sm:flex items-center gap-1.5 px-2.5 py-1 rounded-full text-[11px] font-medium border ${styles[color] || styles.emerald}`;
+    }
+
+    function showToast(message, type = 'info') {
+      const container = document.getElementById('toast-container');
+      const toast = document.createElement('div');
+      const colors = {
+        info: 'bg-slate-800 text-white',
+        success: 'bg-emerald-600 text-white',
+        error: 'bg-red-600 text-white'
+      };
+      toast.className = `${colors[type] || colors.info} px-3.5 py-2 rounded-lg shadow-lg text-xs font-medium flex items-center gap-2 transition-all duration-300`;
+      toast.textContent = message;
+      container.appendChild(toast);
+      setTimeout(() => {
+        toast.style.opacity = '0';
+        setTimeout(() => toast.remove(), 300);
+      }, 3000);
+    }
+
+    // Boot Application
+    window.addEventListener('DOMContentLoaded', initApp);
+  </script>
+</body>
+</html>
