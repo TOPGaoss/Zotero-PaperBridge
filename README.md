@@ -9,6 +9,9 @@
 3. 在项目目录运行 python build.py。脚本只依赖 Python 标准库。
 4. 在 Zotero 的「工具 → 插件」中点击齿轮，选择 Install Plugin From File，打开 PaperBridge-local.xpi。
 5. 右键单篇文献或已下载的 PDF 附件。多附件时建议直接右键目标 PDF。
+6. 效果如下
+![Uploading image.png…]()
+
 
 ## 本地数据与限制
 
